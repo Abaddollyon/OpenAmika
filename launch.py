@@ -2092,13 +2092,25 @@ PET_REQUIREMENTS = os.path.join('brain', 'requirements-pet.txt')
 
 def pet_check():
     """(level, detail) of the 'pet window' pre-flight line: pet.py runs in this Python (the brain's) and needs pywebview
-    in it, on Windows. Without it the page opens in the browser as usual."""
-    if os.name != 'nt':
-        return 'err', 'her desktop pet window is Windows-only; the page opens in your browser instead'
-    if importlib.util.find_spec('webview') is None:
-        return 'err', (f'pywebview is not installed: {shown(sys.executable)} -m pip install -r {PET_REQUIREMENTS} '
-                       '(the page opens in your browser until then)')
-    return 'ok', 'pywebview found: her window opens when speech is up (pet.py)'
+    in it (plus Qt6 WebEngine on Linux). Without it the page opens in the browser as usual."""
+    if os.name == 'nt':
+        if importlib.util.find_spec('webview') is None:
+            return 'err', (f'pywebview is not installed: {shown(sys.executable)} -m pip install -r {PET_REQUIREMENTS} '
+                           '(the page opens in your browser until then)')
+        return 'ok', 'pywebview found: her window opens when speech is up (pet.py)'
+    if sys.platform == 'linux':
+        if not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
+            return 'err', 'no graphical session (DISPLAY or WAYLAND_DISPLAY); the page opens in your browser instead'
+        has_qt = (importlib.util.find_spec('qtpy') is not None
+                  and ((importlib.util.find_spec('PyQt6') is not None
+                        and importlib.util.find_spec('PyQt6.QtWebEngineWidgets') is not None)
+                       or (importlib.util.find_spec('PySide6') is not None
+                           and importlib.util.find_spec('PySide6.QtWebEngineWidgets') is not None)))
+        if importlib.util.find_spec('webview') is None or not has_qt:
+            return 'err', (f'pywebview / Qt6 WebEngine not installed: {shown(sys.executable)} -m pip install -r '
+                           f'{PET_REQUIREMENTS} (the page opens in your browser until then)')
+        return 'ok', 'pywebview + Qt6 WebEngine found: her window opens when speech is up (pet.py)'
+    return 'err', 'her desktop pet window is supported on Windows and Linux only; the page opens in your browser instead'
 
 
 class PetWindow(Service):
@@ -2119,6 +2131,8 @@ class PetWindow(Service):
     def poll(self):
         if self.proc is not None and self.proc.poll() is not None and self.state in ('starting', 'up'):
             code = self.proc.returncode
+            if self.process_group is not None:
+                self.stop()
             if code == 0:
                 self.state, self.detail = 'off', f'closed; she keeps running. Open it again: {shown(sys.executable)} pet.py'
             else:
@@ -2129,6 +2143,16 @@ class PetWindow(Service):
             log(f'{self.name}: up')
 
     def stop(self):
+        if self.process_group is not None:
+            kill_tree(self.process_group, group=True, start=self.process_start, proc=self.proc, timeout=5.0)
+            if self.proc is not None:
+                try:
+                    self.proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    log(f'{self.name}: pid {self.proc.pid} did not exit after SIGKILL')
+            self.process_group = None
+            self.process_start = None
+            return
         if self.started_by_me and self.proc is not None and self.proc.poll() is None:
             kill_tree(self.proc.pid)         # with its WebView2 processes; its position is saved as it moves
 
