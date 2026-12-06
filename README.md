@@ -156,9 +156,6 @@ Thank you, metro01!*
 recent proprietary driver (`nvidia-smi` works; OpenAmika installs CUDA 12.8 PyTorch builds, or pass `--cpu` to both
 setups without an NVIDIA card), and about 40 GB of free disk.
 
-> **Desktop pet mode (`pet.py`) is Windows-only** (it uses Edge WebView2). On Linux, use her browser page at
-> **http://localhost:53000**.
-
 **1. Install Git and Python 3.11** (3.12 works too; 3.13+ does not, because her voice server pins `numpy 1.26.4`):
 
 - **Ubuntu 24.04**: `sudo apt install git python3.12 python3.12-venv` (Ubuntu/Debian with 3.11: `sudo apt install git python3.11 python3.11-venv`), or install Python 3.11 on any distro with [`uv`](https://docs.astral.sh/uv/): `uv python install 3.11`.
@@ -181,9 +178,14 @@ setups download about 16 GB (~11 GB core + ~5.5 GB voice and models).
 
 ```bash
 ./start_openamika.sh                         # starts her; opens http://localhost:53000 (then STEP 7 for your OpenRouter key)
+./start_openamika_pet.sh                     # starts her in Desktop pet mode (launch.py --pet; see Desktop pet mode below)
 ./stop_openamika.sh                          # stops this folder's running instance
 envs/brain/bin/python launch.py --check      # checks everything without starting
 ```
+
+For [Desktop pet mode](#desktop-pet-mode) on Linux, choose **Desktop pet** on the Use page (**Install and open**
+installs Qt6 WebEngine from `brain/requirements-pet.txt` into `envs/brain`), or run
+`envs/brain/bin/python -m pip install -r brain/requirements-pet.txt` once before `./start_openamika_pet.sh`.
 
 To update her later: [Updating her](#updating-her-keeps-her-memory).
 
@@ -397,18 +399,19 @@ GPU memory). Attach it when you ask on [Discord](https://discord.gg/mekahime) or
   server: the bot must share a server with you before a DM works.
 - **Your phone**: `Tailscale_Serve_OpenAmika.bat` makes her reachable on your own devices over
   [Tailscale](https://tailscale.com).
-- **Desktop pet** (Windows only): she stands on your desktop by herself, always on top of your other windows. Press
+- **Desktop pet** (Windows and Linux): she stands on your desktop by herself, always on top of your other windows. Press
   **Desktop pet** on the Use page ([below](#desktop-pet-mode)).
 
 ## Desktop pet mode
 
 She can also stand on your desktop by herself: a see-through window with only her in it, on top of your other
-programs, with her voice, lip-sync and expressions as on the Use page. Windows only (uses Microsoft Edge WebView2;
-on Linux, use her browser page at http://localhost:53000).
+programs, with her voice, lip-sync and expressions as on the Use page. Works on Windows (Microsoft Edge WebView2) and
+Linux (Qt6 WebEngine via `brain/requirements-pet.txt`, in a graphical X11 or Wayland session).
 
 **From the Use page (the easy way):** open the expand menu at the top-right of her stage and choose **Desktop pet**.
 
-1. The first time, the page asks for one small install (pywebview, a few megabytes). Press **Install and open**.
+1. The first time, the page asks for one install (`brain/requirements-pet.txt`: pywebview on Windows, or pywebview and
+   Qt6 WebEngine on Linux). Press **Install and open**.
 2. Her window opens on your desktop and the conversation goes with her: if she was on, she is on there; if your
    microphone was on, it is on there.
 3. The page now says *Amika is on your desktop*. Press **Bring her back here** and she is on the page again.
@@ -427,19 +430,24 @@ selection itself stays saved. If her desktop window cannot find a named device, 
 and the browser session is restored. System default stays System default. The webcam switches off after a
 successful move; bring her back and enable it again when you want to use it. Pet controls keep their softer styling.
 
-**Straight to the desktop:** double-click `Start_OpenAmika_Pet.bat` instead of `Start_OpenAmika.bat` (or run
-`launch.py --pet`): when she is ready, her window opens instead of the browser page. This way does not install
-anything by itself. Without the install the page opens in your browser as usual, and its **Desktop pet** button
-does the install; or do it by hand, once:
+**Straight to the desktop:** double-click `Start_OpenAmika_Pet.bat` instead of `Start_OpenAmika.bat` on Windows, or run
+`./start_openamika_pet.sh` on Linux (both run `launch.py --pet`): when she is ready, her window opens instead of the
+browser page. This way does not install anything by itself. Without the install the page opens in your browser as
+usual, and its **Desktop pet** button does the install; or do it by hand, once:
 
 ```powershell
-envs\brain\Scripts\python.exe -m pip install -r brain\requirements-pet.txt
+envs\brain\Scripts\python.exe -m pip install -r brain\requirements-pet.txt   # Windows
+```
+
+```bash
+envs/brain/bin/python -m pip install -r brain/requirements-pet.txt           # Linux
 ```
 
 Hover over her for a small bar: power, microphone, the full page, close. Click the microphone and talk as usual.
 Drag her to move the window; the mouse wheel over her makes her bigger or smaller; she comes back where you left
-her. Closing her window does not stop her: the **Desktop pet** button (or `envs\brain\Scripts\python.exe pet.py`)
-opens it again, `Stop_OpenAmika.bat` stops everything.
+her. Closing her window does not stop her: the **Desktop pet** button (or `envs\brain\Scripts\python.exe pet.py`,
+Linux: `envs/brain/bin/python pet.py`) opens it again; `Stop_OpenAmika.bat` (Linux: `./stop_openamika.sh`) stops
+everything.
 
 - One conversation at a time: while she is on your desktop, the page waits for her. **Bring her back here** on the
   page, or the full-page button on her window, moves her back.
@@ -447,6 +455,8 @@ opens it again, `Stop_OpenAmika.bat` stops everything.
 - Meet her on the full page first: the first-run wizard, the camera, the background photo and her helpers' paper
   doll are there.
 - The see-through corners of her window still take your clicks: keep it snug around her.
+- On Wayland compositors such as Hyprland or Sway, the compositor controls floating and pinning rather than the app:
+  add a window rule matching title `OpenAmika` to keep her floating and pinned across workspaces.
 
 ## Her helpers: Hermes and nanoMuse
 
