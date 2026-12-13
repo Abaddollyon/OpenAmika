@@ -25,7 +25,7 @@ async function open(t, viewport = { width: 1440, height: 900 }, deviceScaleFacto
     if (url.hostname !== 'localhost') return route.fulfill({ body: '', contentType: 'text/css' });
     if (p === '/use' || p.startsWith('/ui/')) {
       const f = path.join(root, p === '/use' ? 'ui/use.html' : p.slice(1));
-      const contentType = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webp': 'image/webp' }[path.extname(f)];
+      const contentType = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2' }[path.extname(f)];
       if ((readyAvatar || options.pendingAvatar) && p === '/ui/live2d-engine.js') {
         // Simulate a loaded model and observe the busy-display API without licensed model assets.
         const body = await fs.readFile(f, 'utf8') + `
@@ -992,4 +992,25 @@ test('the small-model warning spares Gemma 4 26B under any of its names, and sti
   for (const name of ['gemma4:e4b', 'gemma3:12b', 'qwen3:8b', 'llama3.1:8b']) {
     assert.match(await warn(name), /^She will not sound like herself\./, name);
   }
+});
+
+test('her fonts come with her pages: every face the styles name loads, and no other site is asked', async t => {
+  const p = await open(t);
+  // FontFaceSet.load rejects when a matching face fails to load and returns no face when no rule matches.
+  const loaded = await p.evaluate(async () => {
+    const out = {};
+    for (const [font, text] of [['300 16px Rajdhani', 'Setup'], ['400 16px Rajdhani', 'Setup'], ['500 16px Rajdhani', 'Setup'],
+      ['600 16px Rajdhani', 'Setup'], ['700 16px Rajdhani', 'Setup'], ['500 16px Fraunces', 'Her'], ['italic 500 16px Fraunces', 'OpenAmika'],
+      ['400 16px "Plus Jakarta Sans"', 'Hi'], ['500 16px "Plus Jakarta Sans"', 'Hi'], ['600 16px "Plus Jakarta Sans"', 'Hi'],
+      ['700 16px "Plus Jakarta Sans"', 'Hi'], ['400 16px "Noto Serif JP"', 'オープン・アミカ'], ['600 16px "Noto Serif JP"', '清晨']]) {
+      out[font] = (await document.fonts.load(font, text)).map(f => f.status);
+    }
+    return out;
+  });
+  for (const [font, statuses] of Object.entries(loaded)) {
+    assert.ok(statuses.length && statuses.every(s => s === 'loaded'), `${font}: ${JSON.stringify(statuses)}`);
+  }
+  const resources = await p.evaluate(() => performance.getEntriesByType('resource').map(e => e.name));
+  assert.deepEqual(resources.filter(u => new URL(u).hostname !== 'localhost'), []);
+  assert.ok(resources.some(u => new URL(u).pathname.startsWith('/ui/fonts/') && u.endsWith('.woff2')), 'fonts from /ui/fonts/');
 });
