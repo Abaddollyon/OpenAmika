@@ -160,10 +160,59 @@ def test_signal_stops_a_launcher_during_startup(signal_number, checkout):
             assert proc.returncode == 0, output
             assert (brain / 'stopped').is_file()
             assert not launch.INSTANCE.exists()
+            name = signal.Signals(signal_number).name       # the launcher's log says what stopped it
+            assert f'{name}: stopping everything started here' in (checkout / 'logs' / 'launcher.log').read_text('utf-8')
         finally:
             if proc.poll() is None:
                 proc.kill()
                 proc.communicate(timeout=5)
+
+
+@linux_only
+def test_a_terminal_that_closes_stops_her_and_says_why(checkout):
+    """Her terminal window closes: the kernel hangs up the terminal and sends SIGHUP to her launcher, the leader of
+    its session (here a pseudo-terminal, as a terminal window gives her). Every part stops, logs/instance.json goes,
+    and the log says why. The lines it would still print have nowhere to go: they used to fail with EIO, and the
+    launcher logged "could not start: OSError" with a traceback and ended with 1."""
+    import fcntl
+    import select
+    import struct
+    import termios
+    brain = _setup_launcher_checkout(checkout)
+    master, slave = os.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 60, 120, 0, 0))
+    proc = subprocess.Popen([sys.executable, '-B', str(checkout / 'launch.py'), '--no-browser'], cwd=checkout,
+                            stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
+                            preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))   # its controlling terminal
+    os.close(slave)
+    shown = bytearray()
+
+    def read_until(done, seconds):          # what it draws is read, so it never waits on the terminal
+        deadline = time.monotonic() + seconds
+        while not done() and time.monotonic() < deadline:
+            if select.select([master], [], [], 0.05)[0]:
+                try:
+                    shown.extend(os.read(master, 65536))
+                except OSError:
+                    return
+
+    try:
+        read_until(lambda: (brain / 'ready').exists() or proc.poll() is not None, 10)
+        assert (brain / 'ready').is_file(), shown.decode('utf-8', 'replace')
+        read_until(lambda: b'\x1b[2J' in shown, 5)
+        assert b'\x1b[2J' in shown                                  # her dashboard runs: its output is a terminal
+        os.close(master)                                            # the window closes
+        master = None
+        assert proc.wait(timeout=20) == 0
+        assert (brain / 'stopped').is_file() and not launch.INSTANCE.exists()
+        log = (checkout / 'logs' / 'launcher.log').read_text('utf-8')
+        assert 'SIGHUP: stopping everything started here' in log and 'could not start' not in log, log
+    finally:
+        if master is not None:
+            os.close(master)
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
 
 
 def test_browser_failure_keeps_the_launcher_running(monkeypatch, checkout):
@@ -196,6 +245,19 @@ def test_headless_linux_skips_webbrowser_open(monkeypatch, checkout):
     custom = []
     assert launch.PageOpener('http://localhost:53000', SimpleNamespace(state='up'), opener=custom.append).check()
     assert custom == ['http://localhost:53000']
+
+
+@linux_only
+def test_messages_name_a_venv_python_as_it_is_written(checkout):
+    """A venv's bin/python is a link to an interpreter outside the folder. The launcher's messages name the link, as
+    the README writes it (envs/brain/bin/python), so the command they give can be pasted as it is."""
+    link = checkout / 'envs' / 'brain' / 'bin' / 'python'
+    link.parent.mkdir(parents=True)
+    link.symlink_to(sys.executable)
+    assert launch.shown(link) == 'envs/brain/bin/python'
+    assert launch.setup_tts_command({'brain_python': str(link)}) == 'envs/brain/bin/python scripts/setup_tts.py'
+    assert launch.shown(sys.executable) == sys.executable                 # outside her folder: as it is
+    assert launch.shown(checkout / 'logs' / 'brain.log') == 'logs/brain.log'
 
 
 def test_model_services_find_the_xdg_cache(monkeypatch, tmp_path):
@@ -244,6 +306,66 @@ def test_poll_clears_process_group_on_early_exit(checkout):
     assert svc.state == 'failed'
     assert svc.process_group is None
     assert svc.process_start is None
+
+
+def _gone(pid, timeout=5.0):
+    """True once process `pid` has ended (no /proc entry, or a zombie its new parent has not reaped yet)."""
+    deadline = time.monotonic() + timeout
+    while True:
+        current = launch.proc_stat(launch.PROC / str(pid))
+        if current is None or current['state'] == b'Z':
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+
+
+@linux_only
+@pytest.mark.parametrize('how', ['closes by itself', 'stopped with the rest'])
+def test_the_pet_window_row_takes_what_her_window_started_with_it(checkout, tmp_path, how):
+    """launch.py --pet: PetWindow starts pet.py in a process group of its own. Whether her window closes by itself
+    (the row turns grey) or is stopped with the rest, nothing it started is left behind: Qt WebEngine's helper
+    processes, played here by a grandchild that would sleep on."""
+    stub, pidfile = tmp_path / 'pet_stub.py', tmp_path / 'helper.pid'
+    stub.write_text(
+        'import subprocess, sys, time\n'
+        'from pathlib import Path\n'
+        'helper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])\n'
+        'Path(sys.argv[1] + ".tmp").write_text(str(helper.pid))\n'
+        'Path(sys.argv[1] + ".tmp").rename(sys.argv[1])\n'
+        'if sys.argv[2] == "closes by itself":\n'
+        '    sys.exit(0)\n'
+        'time.sleep(120)\n', 'utf-8')
+    window = launch.PetWindow('http://localhost:53999')
+    window.cmd = [sys.executable, str(stub), str(pidfile), how]
+    window.start()
+    try:
+        assert window.state == 'starting'
+        assert window.process_group == window.proc.pid
+        deadline = time.monotonic() + 10
+        while not pidfile.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        helper = int(pidfile.read_text())
+        if how == 'closes by itself':
+            window.proc.wait(timeout=10)
+            window.poll()
+            assert window.state == 'off'
+            assert 'she keeps running' in window.detail
+        else:
+            window.poll()
+            assert window.state == 'up'
+            window.stop()
+            assert window.proc.poll() is not None
+        assert window.process_group is None
+        assert _gone(helper), f'her window\'s helper {helper} is still running'
+    finally:
+        if window.proc is not None and window.proc.poll() is None:
+            window.proc.kill()
+        if pidfile.exists():
+            try:
+                os.kill(int(pidfile.read_text()), signal.SIGKILL)
+            except (OSError, ValueError):
+                pass
 
 
 @linux_only
@@ -339,6 +461,32 @@ def test_stop_and_is_running_stop_launcher_and_isolate_other_checkout(checkout):
         assert after.returncode == 0
 
 
+def test_her_window_is_found_on_its_way_under_her_apparmor_profile(checkout):
+    """On Linux pet.py may execute scripts/pet_apparmor.sh with its own command line for her AppArmor profile (pet.py
+    through_script): for a moment her window's process is /bin/sh running that script ("sh <her folder>/scripts/
+    pet_apparmor.sh <python> -X utf8 <her folder>/pet.py <arguments>", /proc/<pid>/exe the shell), then that Python
+    with the same command line, its first word sys.executable. The pid and start time stay. --stop, --is-running and
+    a new start's cleanup find her window in each; another folder's script, or the script running no Python, is not
+    hers."""
+    script = checkout / 'pet.py'
+    python = str(checkout / 'envs' / 'brain' / 'bin' / 'python')
+    wrapper = str(checkout / 'scripts' / 'pet_apparmor.sh')
+    button = [python, '-X', 'utf8', str(script), '--url', 'http://localhost:53000', '--close-with', '4242']
+    for exe, argv in (('/usr/bin/python3.12', button),                                # the button's, before and after
+                      ('/usr/bin/dash', ['/bin/sh', wrapper, *button]),                # on the way
+                      ('/usr/bin/dash', ['/bin/sh', wrapper, python, 'pet.py', '--url', 'x']),   # by hand, her folder
+                      ('/usr/bin/python3.12', [python, 'pet.py', '--url', 'x'])):
+        proc = {'pid': 4242, 'exe': exe, 'argv': argv, 'cwd': str(checkout), 'start': 7}
+        assert launch.linux_core_script(proc) == str(script.resolve()), argv
+        assert launch.linux_owned([proc]) == {4242: 'core'}, argv
+    other = str(checkout.parent / 'other' / 'scripts' / 'pet_apparmor.sh')
+    for argv in (['/bin/sh', other, *button], ['/bin/sh', wrapper, '/usr/bin/true', str(script)],
+                 ['/bin/sh', '-c', 'exec "$@"', 'sh', *button]):
+        proc = {'pid': 4242, 'exe': '/usr/bin/dash', 'argv': argv, 'cwd': str(checkout), 'start': 7}
+        assert launch.linux_core_script(proc) == '', argv
+        assert launch.linux_owned([proc]) == {}, argv
+
+
 @linux_only
 def test_stop_signals_session_leader_group_and_excludes_one_shot_runs(checkout):
     for flag in ('--stop', '--is-running', '--wipe-memory', '--check', '--diagnose', '-h', '--help'):
@@ -383,28 +531,53 @@ def test_stop_signals_session_leader_group_and_excludes_one_shot_runs(checkout):
 
 
 @linux_only
-def test_stop_wrapper_delegates_to_launcher(checkout):
+@pytest.mark.parametrize('helpers', ['complete', 'missing', 'damaged'])
+def test_stop_wrapper_delegates_to_launcher(checkout, tmp_path, helpers):
+    """./stop_openamika.sh runs launch.py --stop (--check: --is-running) with the Python that scripts/setup_linux.sh's
+    helpers find. A stop must work in a folder where that file is missing or damaged (a copy or an update that did not
+    finish): it says so and takes the first of envs/brain/bin/python, python3 and python that is Python 3.9+. It used
+    to end with bash's "No such file or directory" and exit 1, which for --check means "she is running". Missing: no
+    python3 on PATH either, so her brain python is the one it can find; damaged: cut off inside a function."""
     shutil.copyfile(ROOT / 'launch.py', checkout / 'launch.py')
     shutil.copy2(ROOT / 'stop_openamika.sh', checkout / 'stop_openamika.sh')
+    env = dict(os.environ)
+    if helpers == 'missing':
+        python = checkout / 'envs' / 'brain' / 'bin' / 'python'
+        python.parent.mkdir(parents=True)
+        python.symlink_to(sys.executable)
+        tools = tmp_path / 'path'
+        tools.mkdir()
+        for name in ('bash', 'dirname', 'readlink'):
+            (tools / name).symlink_to(shutil.which(name))
+        env['PATH'] = str(tools)
+    else:
+        (checkout / 'scripts').mkdir()
+        helper = checkout / 'scripts' / 'setup_linux.sh'
+        shutil.copy2(ROOT / 'scripts' / 'setup_linux.sh', helper)
+        if helpers == 'damaged':
+            text, cut = helper.read_text('utf-8'), 'openamika_tool_python() {'
+            helper.write_text(text[:text.index(cut) + len(cut)], 'utf-8')
     brain = checkout / 'brain'
     brain.mkdir()
     (brain / 'webui.py').write_text('import time\ntime.sleep(30)\n', 'utf-8')
 
-    assert subprocess.run([str(checkout / 'stop_openamika.sh'), '--check'], cwd=checkout,
-                          capture_output=True, text=True, timeout=15).returncode == 0
-    assert subprocess.run([str(checkout / 'stop_openamika.sh'), '--invalid'], cwd=checkout,
-                          capture_output=True, text=True, timeout=15).returncode == 2
+    def stop(*args):
+        return subprocess.run([str(checkout / 'stop_openamika.sh'), *args], cwd=checkout, env=env,
+                              capture_output=True, text=True, timeout=15)
+
+    idle = stop('--check')
+    assert idle.returncode == 0, idle.stdout + idle.stderr
+    assert ('scripts/setup_linux.sh is missing or damaged' in idle.stderr) == (helpers != 'complete'), idle.stderr
+    assert 'No such file' not in idle.stderr and 'syntax error' not in idle.stderr
+    assert stop('--invalid').returncode == 2
     with subprocess.Popen([sys.executable, '-B', str(brain / 'webui.py')], cwd=checkout) as proc:
         try:
-            checked = subprocess.run([str(checkout / 'stop_openamika.sh'), '--check'], cwd=checkout,
-                                     capture_output=True, text=True, timeout=15)
-            assert checked.returncode == 1 and str(proc.pid) in checked.stdout
-            stopped = subprocess.run([str(checkout / 'stop_openamika.sh')], cwd=checkout,
-                                     capture_output=True, text=True, timeout=15)
+            checked = stop('--check')
+            assert checked.returncode == 1 and str(proc.pid) in checked.stdout, checked.stdout + checked.stderr
+            stopped = stop()
             assert stopped.returncode == 0, stopped.stderr
             assert proc.wait(timeout=5) == -signal.SIGTERM
-            assert subprocess.run([str(checkout / 'stop_openamika.sh'), '--check'], cwd=checkout,
-                                  capture_output=True, text=True, timeout=15).returncode == 0
+            assert stop('--check').returncode == 0
         finally:
             if proc.poll() is None:
                 proc.kill()

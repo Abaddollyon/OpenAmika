@@ -69,7 +69,7 @@ class WhoMayAskTests(unittest.TestCase):
         self.assertIn("tailscale-user-login", pw.FORWARDED)
 
     def test_not_a_web_page_that_points_its_own_name_at_this_pc(self):
-        for host in ("evil.example:53000", "localhost.evil.example", "pc.tail1234.ts.net", "", "[not-a-host"):
+        for host in ("other.example:53000", "localhost.other.example", "pc.tail1234.ts.net", "", "[not-a-host"):
             self.assertFalse(pw.is_local("127.0.0.1", {"host": host}), host)
         self.assertFalse(pw.is_local("127.0.0.1", {}))
 
@@ -814,7 +814,7 @@ class RouteTests(unittest.IsolatedAsyncioTestCase):
     async def test_no_button_on_another_device(self):
         self.window.open = True
         for ask in (Ask(client="192.168.1.20", host="192.168.1.5:53000"), Ask(x_forwarded_for="100.64.0.2"),
-                    Ask(tailscale_user_login="someone@example.com"), Ask(host="evil.example:53000")):
+                    Ask(tailscale_user_login="someone@example.com"), Ask(host="other.example:53000")):
             self.assertEqual(await self.ns["pet_state"](ask), {"supported": True, "local": False})
         self.window.is_supported = False
         self.assertEqual(await self.ns["pet_state"](Ask()), {"supported": False, "local": True})
@@ -823,9 +823,9 @@ class RouteTests(unittest.IsolatedAsyncioTestCase):
         for route, action in (("pet_open", "open-pet"), ("pet_close", "close-pet"), ("pet_install", "install-pet")):
             await self.refused(route, Ask(action, client="192.168.1.20"), 403, "this PC itself")
             await self.refused(route, Ask(action, x_forwarded_for="100.64.0.2"), 403, "this PC itself")
-            await self.refused(route, Ask(action, host="evil.example:53000"), 403, "this PC itself")
+            await self.refused(route, Ask(action, host="other.example:53000"), 403, "this PC itself")
             await self.refused(route, Ask("wipe-memory"), 403, "Use the OpenAmika page")
-            await self.refused(route, Ask(action, origin="http://evil.example"), 403, "Use the OpenAmika page")
+            await self.refused(route, Ask(action, origin="http://pages.example"), 403, "Use the OpenAmika page")
             await self.refused(route, Ask(action, origin="http://127.0.0.1:53000"), 403, "Use the OpenAmika page")
             await self.refused(route, Ask(action, content_type="text/plain"), 415, "JSON")
             await self.refused(route, Ask(action, body=b"x" * 4097), 400, "too large")

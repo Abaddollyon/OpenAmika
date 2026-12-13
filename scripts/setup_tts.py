@@ -358,7 +358,8 @@ def fetch(url: str, dest: Path, size: Optional[int], sha: Optional[str], ver: Op
 
     Network errors, timeouts, short reads and HTTP 408/425/429/5xx are retried, up to `retries` tries in all, each
     resuming the .part file. A mismatch is not retried: a file that does not have its pinned size (the server
-    announces another size, or more bytes arrive) or whose complete download has the wrong SHA-256 is deleted and
+    announces another size, or more bytes arrive than it has: reading stops there, so a server that announces no size
+    cannot fill the disk) or whose complete download has the wrong SHA-256 is deleted and
     raises IntegrityError at once, since the same address would serve the same wrong file again. The one exception
     is a download that continued a .part left by an earlier run, which may have been stale: it gets one fresh start.
     resume=False (for a file whose bytes may change between requests: a release listing, an archive GitHub builds
@@ -402,11 +403,16 @@ def fetch(url: str, dest: Path, size: Optional[int], sha: Optional[str], ver: Op
                     done = done_last = have
                     if have:
                         log(f"  {dest.name}: continuing at {have / 1e6:,.0f} MB (an earlier run stopped there)")
-                    hinted = False
+                    hinted = over = False
                     with open(part, "ab" if have else "wb") as f:
                         while True:
                             block = r.read(1 << 20)
                             if not block:
+                                break
+                            if size and done + len(block) > size:
+                                # more than the pinned file has, from a server that announced no size (or another
+                                # one): it is not the pinned file, and reading on could fill the disk
+                                over = True
                                 break
                             f.write(block)
                             done += len(block)
@@ -420,6 +426,10 @@ def fetch(url: str, dest: Path, size: Optional[int], sha: Optional[str], ver: Op
                                              "it continues here)")
                                 log("  " + line)
                                 t_last, done_last = time.time(), done
+                    if over:
+                        part.unlink(missing_ok=True)
+                        raise IntegrityError(f"{dest.name}: {url} sends more than the {size:,} bytes the pinned file "
+                                             "has. The file at that address is not the pinned one.")
             got_size = part.stat().st_size
             if size and got_size < size:         # the connection ended early: retried, resuming
                 raise SetupError(f"{dest.name}: got {got_size:,} of {size:,} bytes")
@@ -1120,10 +1130,26 @@ def split_assets(files: dict) -> tuple[dict, dict]:
             model_files(files, AVATAR_PATH))
 
 
+def hf_home() -> str:
+    """The Hugging Face home folder, found the way huggingface_hub finds it: HF_HOME, else "huggingface" in
+    $XDG_CACHE_HOME, else ~/.cache/huggingface; ~ and environment variables in it are expanded, as there (a variable
+    set to nothing counts as not set). `hf auth login` keeps its token in it, and its "hub" folder is the cache the
+    models are in (scripts/setup_core.py hub_cache)."""
+    home = os.environ.get("HF_HOME") or os.path.join(
+        os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache"), "huggingface")
+    return os.path.expandvars(os.path.expanduser(home))
+
+
+def hf_token_file() -> Path:
+    """Where `hf auth login` keeps the token: HF_TOKEN_PATH, else "token" in the Hugging Face home (hf_home)."""
+    return Path(os.environ.get("HF_TOKEN_PATH") or os.path.join(hf_home(), "token"))
+
+
 def hf_token(explicit: Optional[str]) -> tuple[Optional[str], str]:
     """(token, where it came from) for her repository, or (None, ""): --hf-token, HF_TOKEN (or the older
-    HUGGING_FACE_HUB_TOKEN), else the file `hf auth login` saves (HF_TOKEN_PATH, or "token" in HF_HOME, by default
-    ~/.cache/huggingface), unless HF_HUB_DISABLE_IMPLICIT_TOKEN is set. Only needed while the repository is private.
+    HUGGING_FACE_HUB_TOKEN), else the file `hf auth login` saves (hf_token_file: HF_TOKEN_PATH, or "token" in HF_HOME,
+    by default ~/.cache/huggingface, or $XDG_CACHE_HOME/huggingface where that is set), unless
+    HF_HUB_DISABLE_IMPLICIT_TOKEN is set. Only needed while the repository is private.
     It is sent to huggingface.co only (never to the CDN it redirects to, nor to a mirror HF_ENDPOINT names: see
     token_goes_to) and is never printed or written."""
     if explicit and explicit.strip():
@@ -1133,9 +1159,8 @@ def hf_token(explicit: Optional[str]) -> tuple[Optional[str], str]:
             return os.environ[var].strip(), var
     if os.environ.get("HF_HUB_DISABLE_IMPLICIT_TOKEN", "").strip().lower() in ("1", "true", "yes", "on"):
         return None, ""
-    home = os.environ.get("HF_HOME") or os.path.join(os.path.expanduser("~"), ".cache", "huggingface")
     try:
-        saved = Path(os.environ.get("HF_TOKEN_PATH") or os.path.join(home, "token")).read_text(encoding="utf-8").strip()
+        saved = hf_token_file().read_text(encoding="utf-8").strip()
     except OSError:
         return None, ""
     return (saved, "`hf auth login`") if saved else (None, "")

@@ -1,10 +1,24 @@
 #!/usr/bin/env bash
 # Update a git checkout in place and keep its memory and user changes.
+# started with sh (dash on Ubuntu, bash's POSIX mode on Arch): this is a bash script (scripts/setup_linux.sh says more)
+if [ -z "${BASH_VERSION:-}" ] || shopt -oq posix; then unset POSIXLY_CORRECT; exec bash "$0" "$@"; fi
 set -euo pipefail
 
-root=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+root=$(CDPATH= cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd -P)   # through a link too
 cd -- "$root"
 source "$root/scripts/setup_linux.sh"
+openamika_refuse_foreign_root "$root" || exit 1    # sudo in someone's folder: backups/ would belong to root
+
+# The person's own changes wait in a git stash while the update is pulled. If the update ends in between (Ctrl+C, a
+# closed terminal, a git error), say where they are and how to put them back: nothing else would.
+stash_pending=
+stash_reminder() {
+    if [[ -n $stash_pending ]]; then
+        printf '\nThe update stopped before your own changes were put back. They are safe in git stash %s:\n' "$stash_pending" >&2
+        printf 'run "git stash pop" in %s to restore them.\n' "$root" >&2
+    fi
+}
+trap stash_reminder EXIT
 
 printf 'OpenAmika update - %s\n' "$root"
 if ./stop_openamika.sh --check; then
@@ -64,31 +78,65 @@ try:
         collect(root / item, files)
     for path in (root / "brain").glob("*.txt"):
         collect(path, files)
-    # A private temporary file, published only once complete. Two updates in the
-    # same minute must keep both backups.
-    with tempfile.NamedTemporaryFile(dir=backup_dir, suffix=".tmp") as tmp:
-        with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            for file in sorted(files):
-                archive.write(file, file.relative_to(root))
-        tmp.flush()
+    # A private temporary file (0600), published only once complete. Two updates in the same minute must keep both
+    # backups: a hard link never replaces a name. On a file system without hard links (some FUSE or CIFS mounts) the
+    # name is taken first, empty and private, and the finished zip then replaces it.
+    fd, tmp_name = tempfile.mkstemp(dir=backup_dir, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w+b") as tmp:
+            with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                for file in sorted(files):
+                    archive.write(file, file.relative_to(root))
         attempt = 1
         while True:
             suffix = "" if attempt == 1 else f"-{attempt}"
             destination = backup_dir / f"update-{stamp}{suffix}.zip"
             try:
-                os.link(tmp.name, destination)
+                os.link(tmp_name, destination)
                 break
             except FileExistsError:
                 attempt += 1
-        print(destination)
+            except OSError:
+                try:
+                    os.close(os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+                except FileExistsError:
+                    attempt += 1
+                    continue
+                try:
+                    os.replace(tmp_name, destination)
+                except OSError:
+                    os.unlink(destination)          # never an empty zip left where the backup would be
+                    raise
+                break
+    finally:
+        try:
+            os.unlink(tmp_name)
+        except FileNotFoundError:
+            pass
+    print(destination)
 except (OSError, RuntimeError, ValueError, zipfile.BadZipFile) as error:
     sys.exit(f"Could not back up OpenAmika ({error}). Git was left untouched.")
 PY
 )
 printf 'Backed up her memory and your settings: %s\n' "$backup"
 
-if ! top=$(git rev-parse --show-toplevel 2>/dev/null) || [[ $top != "$root" ]]; then
-    printf '%s\n' 'This folder is not a git clone, or Git is missing. To update a ZIP installation, see "Updating her" in README.md.' >&2
+if [[ ! -e .git ]]; then
+    printf '%s\n' 'This folder is not a git clone. To update a ZIP installation, see "Updating her" in README.md.' >&2
+    exit 2
+fi
+if ! command -v git >/dev/null; then
+    printf '%s\n' 'Git is missing. Ubuntu/Debian: sudo apt install git; Arch: sudo pacman -S git. Then run this again.' >&2
+    exit 2
+fi
+# Git's own words when it refuses the folder (a clone that belongs to another user, a damaged one): they name the fix.
+# Only its answer names the folder: a warning it prints on the way (stderr) is not part of it.
+if ! top=$(git rev-parse --show-toplevel 2>/dev/null); then
+    reason=$(git rev-parse --show-toplevel 2>&1 >/dev/null) || true
+    printf 'Git cannot update this folder: %s\n' "$reason" >&2
+    exit 2
+fi
+if [[ ! $top -ef $root ]]; then      # GIT_DIR or GIT_WORK_TREE set in this terminal, say
+    printf 'Git cannot update this folder: it takes it for part of %s\n' "$top" >&2
     exit 2
 fi
 
@@ -103,6 +151,7 @@ if [[ -n $dirty ]]; then
         printf '%s\n' 'Git did not save a new stash. The update stopped before pulling.' >&2
         exit 1
     fi
+    stash_pending=$stash
     printf 'Your changes are saved in stash %s.\n' "$stash"
 fi
 
@@ -118,6 +167,7 @@ if [[ -n $stash ]]; then
         fi
     done <<< "$stash_list"
     if [[ -z $stash_ref ]]; then
+        stash_pending=      # this message says where they are: "git stash pop" could take another entry
         printf 'Could not locate stash %s in the stash list. The backup is at %s.\n' "$stash" "$backup" >&2
         exit 1
     fi
@@ -129,6 +179,7 @@ if [[ -n $stash ]]; then
         # The stash is kept by Git on conflict. Restore its exact contents for
         # unmerged paths, including deletions, without resetting other paths.
         if [[ -z $(git diff --name-only --diff-filter=U) ]]; then
+            stash_pending=
             printf 'Could not restore your changes. They are still in git stash %s.\n' "$stash" >&2
             exit 1
         fi
@@ -144,6 +195,7 @@ if [[ -n $stash ]]; then
         done < <(git diff --name-only --diff-filter=U -z)
         printf 'Git also kept your stash %s.\n' "$stash"
     fi
+    stash_pending=          # put back (or, for a file both sides changed, kept as the person had it)
 fi
 if (( ! pulled )); then
     printf '%s\n' 'git pull --ff-only failed. Your memory and settings are in the backup above.' >&2
