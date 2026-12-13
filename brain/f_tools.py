@@ -194,7 +194,14 @@ def _config():
 def _save_config(doc: dict):
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     tmp = CONFIG_PATH.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+    text = json.dumps(doc, ensure_ascii=False, indent=2)
+    if os.name == "nt":
+        tmp.write_text(text, encoding="utf-8")
+    else:   # it holds the helpers' keys: only its owner may read it, whatever the umask (Linux, macOS)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.fchmod(fd, 0o600)                # a .tmp an earlier save left keeps its own mode otherwise
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
     os.replace(tmp, CONFIG_PATH)
     global _cfg_sig
     with _cfg_lock:

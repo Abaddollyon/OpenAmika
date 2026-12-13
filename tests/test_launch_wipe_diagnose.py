@@ -3,6 +3,7 @@ temporary checkouts, stand-ins for her brain and gateway on free ports, no GPU o
 import contextlib
 import http.server
 import json
+import os
 import sys
 import threading
 import zipfile
@@ -177,6 +178,9 @@ def test_wipe_memory_refuses_a_port_holder_that_is_not_her_brain(checkout):
         out = []
         assert launch.wipe_memory(cfg, out=out.append) == 1
     assert 'does not answer like her brain' in out[-1]
+    # what to do first, in each system's own words: Windows' are the ones it always had
+    assert out[-1].endswith('stop OpenAmika (Stop_OpenAmika.bat), then run this again.' if os.name == 'nt' else
+                            'run ./stop_openamika.sh (or press Ctrl+C), then run this again.')
     assert MemoryRuntime(checkout / 'memory_f' / 'live').status()['events'] == 1
 
 

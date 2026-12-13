@@ -1130,10 +1130,26 @@ def split_assets(files: dict) -> tuple[dict, dict]:
             model_files(files, AVATAR_PATH))
 
 
+def hf_home() -> str:
+    """The Hugging Face home folder, found the way huggingface_hub finds it: HF_HOME, else "huggingface" in
+    $XDG_CACHE_HOME, else ~/.cache/huggingface; ~ and environment variables in it are expanded, as there (a variable
+    set to nothing counts as not set). `hf auth login` keeps its token in it, and its "hub" folder is the cache the
+    models are in (scripts/setup_core.py hub_cache)."""
+    home = os.environ.get("HF_HOME") or os.path.join(
+        os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache"), "huggingface")
+    return os.path.expandvars(os.path.expanduser(home))
+
+
+def hf_token_file() -> Path:
+    """Where `hf auth login` keeps the token: HF_TOKEN_PATH, else "token" in the Hugging Face home (hf_home)."""
+    return Path(os.environ.get("HF_TOKEN_PATH") or os.path.join(hf_home(), "token"))
+
+
 def hf_token(explicit: Optional[str]) -> tuple[Optional[str], str]:
     """(token, where it came from) for her repository, or (None, ""): --hf-token, HF_TOKEN (or the older
-    HUGGING_FACE_HUB_TOKEN), else the file `hf auth login` saves (HF_TOKEN_PATH, or "token" in HF_HOME, by default
-    ~/.cache/huggingface), unless HF_HUB_DISABLE_IMPLICIT_TOKEN is set. Only needed while the repository is private.
+    HUGGING_FACE_HUB_TOKEN), else the file `hf auth login` saves (hf_token_file: HF_TOKEN_PATH, or "token" in HF_HOME,
+    by default ~/.cache/huggingface, or $XDG_CACHE_HOME/huggingface where that is set), unless
+    HF_HUB_DISABLE_IMPLICIT_TOKEN is set. Only needed while the repository is private.
     It is sent to huggingface.co only (never to the CDN it redirects to, nor to a mirror HF_ENDPOINT names: see
     token_goes_to) and is never printed or written."""
     if explicit and explicit.strip():
@@ -1143,9 +1159,8 @@ def hf_token(explicit: Optional[str]) -> tuple[Optional[str], str]:
             return os.environ[var].strip(), var
     if os.environ.get("HF_HUB_DISABLE_IMPLICIT_TOKEN", "").strip().lower() in ("1", "true", "yes", "on"):
         return None, ""
-    home = os.environ.get("HF_HOME") or os.path.join(os.path.expanduser("~"), ".cache", "huggingface")
     try:
-        saved = Path(os.environ.get("HF_TOKEN_PATH") or os.path.join(home, "token")).read_text(encoding="utf-8").strip()
+        saved = hf_token_file().read_text(encoding="utf-8").strip()
     except OSError:
         return None, ""
     return (saved, "`hf auth login`") if saved else (None, "")

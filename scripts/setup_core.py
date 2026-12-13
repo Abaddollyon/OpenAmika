@@ -349,9 +349,9 @@ def folder_notes(root: Path, caller: Path, shell: str) -> tuple[list[str], str]:
 
 # ---- the Hugging Face token -------------------------------------------------------------------------------------
 def hf_token_file() -> Path:
-    """Where `hf auth login` keeps the token: HF_TOKEN_PATH, else "token" in HF_HOME (~/.cache/huggingface)."""
-    home = os.environ.get("HF_HOME") or os.path.join(os.path.expanduser("~"), ".cache", "huggingface")
-    return Path(os.environ.get("HF_TOKEN_PATH") or os.path.join(home, "token"))
+    """Where `hf auth login` keeps the token: HF_TOKEN_PATH, else "token" in the Hugging Face home (HF_HOME, else
+    $XDG_CACHE_HOME/huggingface, else ~/.cache/huggingface), the file scripts/setup_tts.py reads it from."""
+    return base.hf_token_file()
 
 
 def console_input() -> bool:
@@ -562,11 +562,9 @@ def hub_cache() -> Path:
     """The Hugging Face hub cache, found the way huggingface_hub finds it, so the checked downloads land where the
     services' loaders look: HF_HUB_CACHE (or the older HUGGINGFACE_HUB_CACHE), else "hub" in HF_HOME, else
     $XDG_CACHE_HOME/huggingface/hub, else ~/.cache/huggingface/hub; ~ and environment variables in them are expanded,
-    as there (a variable set to nothing counts as not set)."""
-    home = os.environ.get("HF_HOME") or os.path.join(
-        os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache"), "huggingface")
-    hub = (os.environ.get("HF_HUB_CACHE") or os.environ.get("HUGGINGFACE_HUB_CACHE")
-           or os.path.join(os.path.expandvars(os.path.expanduser(home)), "hub"))
+    as there (a variable set to nothing counts as not set). The Hugging Face home is base.hf_home: the saved token is
+    looked for in the same folder."""
+    hub = os.environ.get("HF_HUB_CACHE") or os.environ.get("HUGGINGFACE_HUB_CACHE") or os.path.join(base.hf_home(), "hub")
     return Path(os.path.expandvars(os.path.expanduser(hub)))
 
 
@@ -1106,7 +1104,12 @@ def ensure_settings(device: str, vision_on: bool, args: argparse.Namespace) -> N
         if key == "vision.python" and not vision_on and not made.is_file():
             raise SetupError("settings.json turns her eyes on (\"vision\": {\"enabled\": true}), but they are not "
                              "installed: run this script with --vision on, or set \"enabled\": false there")
-        inside = Path(os.path.abspath(given)).is_relative_to(ENVS)
+        # under envs\, written through a junction or an 8.3 short name too; on Linux a venv's bin/python is a link
+        # out of envs/, so only the folders it is in are resolved (a link to her folder, or an envs/ that is a link)
+        if IS_WIN:
+            inside = given.resolve().is_relative_to(ENVS.resolve())
+        else:
+            inside = Path(os.path.realpath(given.parent), given.name).is_relative_to(ENVS.resolve())
         if inside and not made.is_file():
             waiting.append(f"{value} (see the {row_name} row)")   # not made yet: that environment's row says why
         else:
@@ -1134,6 +1137,8 @@ def ensure_env_file(args: argparse.Namespace) -> None:
             row("-- ", "brain/.env", "not created yet (this script copies .env.example there; the wizard writes your key)")
             return
         shutil.copyfile(ROOT / ".env.example", path)
+        if not IS_WIN:
+            os.chmod(path, 0o600)       # her keys go there: only her user may read it, whatever the umask
         created = True
     key = ""
     for line in path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
@@ -1143,8 +1148,9 @@ def ensure_env_file(args: argparse.Namespace) -> None:
     if key and not key.startswith("sk-or-v1-your"):
         row("OK ", "brain/.env", f"{made}OpenRouter key set (...{key[-4:]})")
     else:
+        written = "brain\\.env" if IS_WIN else "brain/.env"          # as this system writes the path
         row("-- ", "brain/.env", f"{made}no OpenRouter key yet: the first-run wizard on the Use page takes it (or put it "
-                                 "after OPENROUTER_API_KEY= in brain\\.env); fully local with Ollama needs none")
+                                 f"after OPENROUTER_API_KEY= in {written}); fully local with Ollama needs none")
 
 
 # ---- main -------------------------------------------------------------------------------------------------------

@@ -113,12 +113,17 @@ def pinned_snapshot(repo: str) -> Optional[str]:
     offline, nothing is written). None for a model without a pin. Raises when a pinned file is missing or different
     and cannot be downloaded, or when something the commit does not have is there and stays (offline, or it cannot be
     moved). scripts/setup_core.py does it, so the setup and this service check the same files the same way."""
+    found = setup_core().pinned_snapshot(repo, VERIFIED, fetch=not offline())
+    return str(found[0]) if found else None
+
+
+def setup_core():
+    """scripts/setup_core.py (standard library only): the pinned snapshots, and where the Hugging Face cache is."""
     scripts = str(ROOT / "scripts")
     if scripts not in sys.path:
         sys.path.append(scripts)
-    import setup_core
-    found = setup_core.pinned_snapshot(repo, VERIFIED, fetch=not offline())
-    return str(found[0]) if found else None
+    import setup_core as module
+    return module
 
 
 DEFAULT_PROMPT_ZH = (
@@ -153,14 +158,10 @@ class SmallVLM:
     @staticmethod
     def _cached_snapshot(repo: str) -> bool:
         """Is a snapshot of `repo` in the local Hugging Face cache? A plain filesystem check, made before the
-        Hub libraries are imported (their offline switch is read at import time)."""
-        import os
-        from pathlib import Path
-        cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
-        home = Path(os.environ.get("HF_HOME") or cache / "huggingface")
-        hub = os.environ.get("HF_HUB_CACHE") or os.environ.get("HUGGINGFACE_HUB_CACHE") or home / "hub"
-        snapshots = Path(os.path.expanduser(hub)) / ("models--" + repo.replace("/", "--")) / "snapshots"
-        return any((p / "config.json").is_file() for p in snapshots.glob("*")) if snapshots.is_dir() else False
+        Hub libraries are imported (their offline switch is read at import time). The cache is where the setup put
+        the model: setup_core.hub_cache finds it as huggingface_hub does (HF_HUB_CACHE, HUGGINGFACE_HUB_CACHE,
+        HF_HOME, XDG_CACHE_HOME, else ~/.cache/huggingface/hub)."""
+        return setup_core().hf_cached(repo) is not None
 
     def load(self):
         import os

@@ -40,6 +40,12 @@ through her, and the Use page draws the exchange on her stage.
 [Hermes Agent](https://hermes-agent.nousresearch.com) (Nous Research) is a general computer-using agent: web
 research, a browser, a terminal, files. Tested with Hermes Agent 0.22.4 and 0.22.7.
 
+> **On Linux** (not tested with Hermes or nanoMuse yet): the steps below are written for Windows. Install Hermes the
+> way its own site says for Linux; its home there is `~/.hermes`, so step 3's settings go into `~/.hermes/.env`, which
+> is where the launcher looks for the key. The example's `"autostart"` entries are Windows paths: in
+> `config/tools.json` give Hermes `"command": "hermes", "args": ["gateway"]` (a bare name is found on your PATH; `~`
+> works in a path) without its `"cwd"`, and nanoMuse the path of its own Linux install.
+
 1. **Install it** from a normal PowerShell window (not as administrator):
 
    ```powershell

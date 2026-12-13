@@ -964,6 +964,26 @@ def grace_cleanup(procs):
             log(f'grace: stopping previous {name} (pid {pid})')
             kill_tree(pid, group=group, start=proc['start'], timeout=10 if name == 'launcher' else 2)
         return victims
+    victims = windows_instance(procs)
+    for pid, name in victims.items():
+        log(f'grace: stopping previous {name} (pid {pid})')
+        kill_tree(pid)
+    if victims:
+        time.sleep(2.0)
+    try:
+        INSTANCE.unlink()
+    except OSError:
+        pass
+    return victims
+
+
+def windows_instance(procs):
+    """{pid: what it is} of this folder's OpenAmika among procs, as Windows shows it and Stop_OpenAmika.ps1 finds it:
+    the launcher and the services that logs/instance.json records (a service by pid and executable, so a reused pid is
+    never hit), her core scripts by their path on a python's command line, and a launcher that this install's own
+    python runs as a relative "launch.py". It is what a new start stops first (grace_cleanup), what --stop stops and
+    what --is-running reports. Never this process or its parent: a venv's python.exe is a launcher that runs the real
+    interpreter as its child, so the parent carries this process's own command line, launch.py's path included."""
     me, parent = os.getpid(), os.getppid()
     victims = {}
     try:
@@ -993,15 +1013,6 @@ def grace_cleanup(procs):
             # another launcher run from this install's own brain python (started with a relative "launch.py");
             # a launcher of a different checkout that happens to use the same Python is left alone
             victims.setdefault(p['pid'], 'launcher')
-    for pid, name in victims.items():
-        log(f'grace: stopping previous {name} (pid {pid})')
-        kill_tree(pid)
-    if victims:
-        time.sleep(2.0)
-    try:
-        INSTANCE.unlink()
-    except OSError:
-        pass
     return victims
 
 
@@ -1014,6 +1025,16 @@ def _linux_proc_ready(err):
     return True
 
 
+def _windows_processes(err):
+    """The processes of this PC for --stop and --is-running on Windows, or None when PowerShell could not list them
+    (list_processes then gives an empty list, which is never the truth: this process is one of them)."""
+    procs = list_processes()
+    if not procs:
+        err(f'Could not list the processes of this PC (PowerShell gave no answer): see {LOGS / "launcher.log"}.')
+        return None
+    return procs
+
+
 def is_running(out=print, err=None):
     """Check whether this folder's OpenAmika stack is running: 0 stopped, 1 running, 2 error."""
     err = err or (lambda text: print(text, file=sys.stderr))
@@ -1023,7 +1044,10 @@ def is_running(out=print, err=None):
             return 2
         owned = {pid: name for pid, name in linux_owned(linux_processes()).items() if pid != me}
     elif os.name == 'nt':
-        owned = {pid: 'process' for pid in own_pids(list_processes()) if pid != me}
+        procs = _windows_processes(err)
+        if procs is None:
+            return 2
+        owned = windows_instance(procs)        # what --stop would stop: not this check, nor the venv launcher above it
     else:
         err(f'{APP} --is-running is only supported on Linux and Windows.')
         return 2
@@ -1077,7 +1101,10 @@ def stop_stack(out=print, err=None):
         except OSError:
             pass
     elif os.name == 'nt':
-        stopped = grace_cleanup(list_processes())
+        procs = _windows_processes(err)
+        if procs is None:
+            return 2
+        stopped = grace_cleanup(procs)
     else:
         err(f'{APP} --stop is only supported on Linux and Windows.')
         return 2
@@ -1507,8 +1534,16 @@ def agent_services(tools):
 
 
 # ── her voice server, her voice and her Live2D model: file checks only (nothing heavy is imported) ───────────
-SETUP_CORE = (r'powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1' if os.name == 'nt'
-              else 'python3 scripts/setup_core.py')
+def setup_core_command(system=os.name, platform=sys.platform):
+    """The core setup as the person runs it on this system, for the messages that send them to it. On Linux the
+    wrapper, not `python3 scripts/setup_core.py`: Arch's python3 is 3.13 or newer, which the setup refuses, and the
+    wrapper finds a Python 3.11 that uv, pyenv or mise installed."""
+    if system == 'nt':
+        return r'powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1'
+    return './scripts/setup_linux.sh' if platform == 'linux' else 'python3 scripts/setup_core.py'
+
+
+SETUP_CORE = setup_core_command()
 STOP_STACK = 'run Stop_OpenAmika.bat' if os.name == 'nt' else 'run ./stop_openamika.sh (or press Ctrl+C)'
 # Windows' "The filename or extension is too long" (error 206; localized, also inside a DLL load failure): a folder path
 # too long for what lies deep in the environments. Only a shorter folder fixes it (scripts/setup_tts.py too_long_hint).
@@ -1578,11 +1613,19 @@ def is_set(names):
 
 
 def shown(path):
-    """A path as the person types it: relative to this folder when it is inside it."""
+    """A path as the person types it: relative to this folder when it is inside it. A venv's python on Linux is a link
+    to an interpreter outside this folder: there the path counts as it is written (envs/brain/bin/python, as the
+    README writes it), not where the link leads."""
     try:
         return str(Path(path).resolve().relative_to(ROOT))
     except (ValueError, OSError):
-        return str(path)
+        pass
+    if os.name != 'nt':
+        try:
+            return str(Path(os.path.abspath(path)).relative_to(ROOT))
+        except ValueError:
+            pass
+    return str(path)
 
 
 def setup_tts_command(cfg):
@@ -2371,7 +2414,8 @@ def wipe_memory(cfg, force=False, out=print):
         out(f'The wipe failed (HTTP {status or "no answer"}): {message or "see logs/brain.log"}')
         return 1
     if port_open(brain_port):
-        out(f'Something holds the brain port {brain_port} but does not answer like her brain: {STOP_STACK}, '
+        stop = 'stop OpenAmika (Stop_OpenAmika.bat)' if os.name == 'nt' else STOP_STACK   # Windows: its words as before
+        out(f'Something holds the brain port {brain_port} but does not answer like her brain: {stop}, '
             'then run this again.')
         return 1
     if str(ROOT / 'brain') not in sys.path:
@@ -2749,6 +2793,13 @@ def core_services(cfg, emb, vis):
     return out
 
 
+def stop_reason(error):
+    """What stopped the launcher, for its log: "Ctrl+C" for the console's own interrupt (a KeyboardInterrupt without a
+    text: every Ctrl+C on Windows), else the name of the signal that asked (SIGTERM from --stop, SIGHUP from a closed
+    terminal, SIGINT from Ctrl+C in a Linux terminal)."""
+    return str(error.args[0]) if error.args else 'Ctrl+C'
+
+
 def write_instance(all_services):
     LOGS.mkdir(exist_ok=True)
     record = {
@@ -3039,7 +3090,7 @@ def main():
                 last_instance = time.monotonic()
     except KeyboardInterrupt as error:
         state['phase'] = 'stopping everything started here…'
-        log(f'{error or "Ctrl+C"}: stopping everything started here')
+        log(f'{stop_reason(error)}: stopping everything started here')
     finally:
         cleaning_up = True
         for watcher in watchers:
@@ -3056,8 +3107,20 @@ def main():
             dashboard.join(timeout=2)
         for signo, handler in handlers.items():
             signal.signal(signo, handler)
-        print(plain_summary(state))
-        print(f'{APP} stopped.')
+        try:
+            print(plain_summary(state))
+            print(f'{APP} stopped.')
+        except OSError:
+            if os.name == 'nt':
+                raise
+            # Linux: her terminal is gone (its window closed, and SIGHUP stopped her). Everything is stopped; what is
+            # left to print would fail the same way (EIO) and read as a launcher that could not start: it goes nowhere.
+            try:
+                null = os.open(os.devnull, os.O_WRONLY)
+                os.dup2(null, 1)
+                os.dup2(null, 2)
+            except OSError:
+                pass
 
 
 def keep_window_open(code, failed):

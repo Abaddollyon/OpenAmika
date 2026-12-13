@@ -160,10 +160,59 @@ def test_signal_stops_a_launcher_during_startup(signal_number, checkout):
             assert proc.returncode == 0, output
             assert (brain / 'stopped').is_file()
             assert not launch.INSTANCE.exists()
+            name = signal.Signals(signal_number).name       # the launcher's log says what stopped it
+            assert f'{name}: stopping everything started here' in (checkout / 'logs' / 'launcher.log').read_text('utf-8')
         finally:
             if proc.poll() is None:
                 proc.kill()
                 proc.communicate(timeout=5)
+
+
+@linux_only
+def test_a_terminal_that_closes_stops_her_and_says_why(checkout):
+    """Her terminal window closes: the kernel hangs up the terminal and sends SIGHUP to her launcher, the leader of
+    its session (here a pseudo-terminal, as a terminal window gives her). Every part stops, logs/instance.json goes,
+    and the log says why. The lines it would still print have nowhere to go: they used to fail with EIO, and the
+    launcher logged "could not start: OSError" with a traceback and ended with 1."""
+    import fcntl
+    import select
+    import struct
+    import termios
+    brain = _setup_launcher_checkout(checkout)
+    master, slave = os.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 60, 120, 0, 0))
+    proc = subprocess.Popen([sys.executable, '-B', str(checkout / 'launch.py'), '--no-browser'], cwd=checkout,
+                            stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
+                            preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))   # its controlling terminal
+    os.close(slave)
+    shown = bytearray()
+
+    def read_until(done, seconds):          # what it draws is read, so it never waits on the terminal
+        deadline = time.monotonic() + seconds
+        while not done() and time.monotonic() < deadline:
+            if select.select([master], [], [], 0.05)[0]:
+                try:
+                    shown.extend(os.read(master, 65536))
+                except OSError:
+                    return
+
+    try:
+        read_until(lambda: (brain / 'ready').exists() or proc.poll() is not None, 10)
+        assert (brain / 'ready').is_file(), shown.decode('utf-8', 'replace')
+        read_until(lambda: b'\x1b[2J' in shown, 5)
+        assert b'\x1b[2J' in shown                                  # her dashboard runs: its output is a terminal
+        os.close(master)                                            # the window closes
+        master = None
+        assert proc.wait(timeout=20) == 0
+        assert (brain / 'stopped').is_file() and not launch.INSTANCE.exists()
+        log = (checkout / 'logs' / 'launcher.log').read_text('utf-8')
+        assert 'SIGHUP: stopping everything started here' in log and 'could not start' not in log, log
+    finally:
+        if master is not None:
+            os.close(master)
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
 
 
 def test_browser_failure_keeps_the_launcher_running(monkeypatch, checkout):
@@ -196,6 +245,19 @@ def test_headless_linux_skips_webbrowser_open(monkeypatch, checkout):
     custom = []
     assert launch.PageOpener('http://localhost:53000', SimpleNamespace(state='up'), opener=custom.append).check()
     assert custom == ['http://localhost:53000']
+
+
+@linux_only
+def test_messages_name_a_venv_python_as_it_is_written(checkout):
+    """A venv's bin/python is a link to an interpreter outside the folder. The launcher's messages name the link, as
+    the README writes it (envs/brain/bin/python), so the command they give can be pasted as it is."""
+    link = checkout / 'envs' / 'brain' / 'bin' / 'python'
+    link.parent.mkdir(parents=True)
+    link.symlink_to(sys.executable)
+    assert launch.shown(link) == 'envs/brain/bin/python'
+    assert launch.setup_tts_command({'brain_python': str(link)}) == 'envs/brain/bin/python scripts/setup_tts.py'
+    assert launch.shown(sys.executable) == sys.executable                 # outside her folder: as it is
+    assert launch.shown(checkout / 'logs' / 'brain.log') == 'logs/brain.log'
 
 
 def test_model_services_find_the_xdg_cache(monkeypatch, tmp_path):
@@ -383,28 +445,53 @@ def test_stop_signals_session_leader_group_and_excludes_one_shot_runs(checkout):
 
 
 @linux_only
-def test_stop_wrapper_delegates_to_launcher(checkout):
+@pytest.mark.parametrize('helpers', ['complete', 'missing', 'damaged'])
+def test_stop_wrapper_delegates_to_launcher(checkout, tmp_path, helpers):
+    """./stop_openamika.sh runs launch.py --stop (--check: --is-running) with the Python that scripts/setup_linux.sh's
+    helpers find. A stop must work in a folder where that file is missing or damaged (a copy or an update that did not
+    finish): it says so and takes the first of envs/brain/bin/python, python3 and python that is Python 3.9+. It used
+    to end with bash's "No such file or directory" and exit 1, which for --check means "she is running". Missing: no
+    python3 on PATH either, so her brain python is the one it can find; damaged: cut off inside a function."""
     shutil.copyfile(ROOT / 'launch.py', checkout / 'launch.py')
     shutil.copy2(ROOT / 'stop_openamika.sh', checkout / 'stop_openamika.sh')
+    env = dict(os.environ)
+    if helpers == 'missing':
+        python = checkout / 'envs' / 'brain' / 'bin' / 'python'
+        python.parent.mkdir(parents=True)
+        python.symlink_to(sys.executable)
+        tools = tmp_path / 'path'
+        tools.mkdir()
+        for name in ('bash', 'dirname', 'readlink'):
+            (tools / name).symlink_to(shutil.which(name))
+        env['PATH'] = str(tools)
+    else:
+        (checkout / 'scripts').mkdir()
+        helper = checkout / 'scripts' / 'setup_linux.sh'
+        shutil.copy2(ROOT / 'scripts' / 'setup_linux.sh', helper)
+        if helpers == 'damaged':
+            text, cut = helper.read_text('utf-8'), 'openamika_tool_python() {'
+            helper.write_text(text[:text.index(cut) + len(cut)], 'utf-8')
     brain = checkout / 'brain'
     brain.mkdir()
     (brain / 'webui.py').write_text('import time\ntime.sleep(30)\n', 'utf-8')
 
-    assert subprocess.run([str(checkout / 'stop_openamika.sh'), '--check'], cwd=checkout,
-                          capture_output=True, text=True, timeout=15).returncode == 0
-    assert subprocess.run([str(checkout / 'stop_openamika.sh'), '--invalid'], cwd=checkout,
-                          capture_output=True, text=True, timeout=15).returncode == 2
+    def stop(*args):
+        return subprocess.run([str(checkout / 'stop_openamika.sh'), *args], cwd=checkout, env=env,
+                              capture_output=True, text=True, timeout=15)
+
+    idle = stop('--check')
+    assert idle.returncode == 0, idle.stdout + idle.stderr
+    assert ('scripts/setup_linux.sh is missing or damaged' in idle.stderr) == (helpers != 'complete'), idle.stderr
+    assert 'No such file' not in idle.stderr and 'syntax error' not in idle.stderr
+    assert stop('--invalid').returncode == 2
     with subprocess.Popen([sys.executable, '-B', str(brain / 'webui.py')], cwd=checkout) as proc:
         try:
-            checked = subprocess.run([str(checkout / 'stop_openamika.sh'), '--check'], cwd=checkout,
-                                     capture_output=True, text=True, timeout=15)
-            assert checked.returncode == 1 and str(proc.pid) in checked.stdout
-            stopped = subprocess.run([str(checkout / 'stop_openamika.sh')], cwd=checkout,
-                                     capture_output=True, text=True, timeout=15)
+            checked = stop('--check')
+            assert checked.returncode == 1 and str(proc.pid) in checked.stdout, checked.stdout + checked.stderr
+            stopped = stop()
             assert stopped.returncode == 0, stopped.stderr
             assert proc.wait(timeout=5) == -signal.SIGTERM
-            assert subprocess.run([str(checkout / 'stop_openamika.sh'), '--check'], cwd=checkout,
-                                  capture_output=True, text=True, timeout=15).returncode == 0
+            assert stop('--check').returncode == 0
         finally:
             if proc.poll() is None:
                 proc.kill()
