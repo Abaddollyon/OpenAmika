@@ -357,7 +357,8 @@ def fetch(url: str, dest: Path, size: Optional[int], sha: Optional[str], ver: Op
 
     Network errors, timeouts, short reads and HTTP 408/425/429/5xx are retried, up to `retries` tries in all, each
     resuming the .part file. A mismatch is not retried: a file that does not have its pinned size (the server
-    announces another size, or more bytes arrive) or whose complete download has the wrong SHA-256 is deleted and
+    announces another size, or more bytes arrive than it has: reading stops there, so a server that announces no size
+    cannot fill the disk) or whose complete download has the wrong SHA-256 is deleted and
     raises IntegrityError at once, since the same address would serve the same wrong file again. The one exception
     is a download that continued a .part left by an earlier run, which may have been stale: it gets one fresh start.
     resume=False (for a file whose bytes may change between requests: a release listing, an archive GitHub builds
@@ -401,11 +402,16 @@ def fetch(url: str, dest: Path, size: Optional[int], sha: Optional[str], ver: Op
                     done = done_last = have
                     if have:
                         log(f"  {dest.name}: continuing at {have / 1e6:,.0f} MB (an earlier run stopped there)")
-                    hinted = False
+                    hinted = over = False
                     with open(part, "ab" if have else "wb") as f:
                         while True:
                             block = r.read(1 << 20)
                             if not block:
+                                break
+                            if size and done + len(block) > size:
+                                # more than the pinned file has, from a server that announced no size (or another
+                                # one): it is not the pinned file, and reading on could fill the disk
+                                over = True
                                 break
                             f.write(block)
                             done += len(block)
@@ -419,6 +425,10 @@ def fetch(url: str, dest: Path, size: Optional[int], sha: Optional[str], ver: Op
                                              "it continues here)")
                                 log("  " + line)
                                 t_last, done_last = time.time(), done
+                    if over:
+                        part.unlink(missing_ok=True)
+                        raise IntegrityError(f"{dest.name}: {url} sends more than the {size:,} bytes the pinned file "
+                                             "has. The file at that address is not the pinned one.")
             got_size = part.stat().st_size
             if size and got_size < size:         # the connection ended early: retried, resuming
                 raise SetupError(f"{dest.name}: got {got_size:,} of {size:,} bytes")
