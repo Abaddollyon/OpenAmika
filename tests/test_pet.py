@@ -46,7 +46,7 @@ class AddressTests(unittest.TestCase):
         self.assertFalse(pet.same_origin("http://localhost:53001/use", base))
         self.assertFalse(pet.same_origin("https://localhost:53000/use", base))
         self.assertFalse(pet.same_origin("http://127.0.0.1:53000/use", base))
-        self.assertFalse(pet.same_origin("http://evil.example/use", base))
+        self.assertFalse(pet.same_origin("http://pages.example/use", base))
         self.assertFalse(pet.same_origin("not a url", base))
 
 
