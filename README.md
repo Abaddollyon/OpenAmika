@@ -195,6 +195,14 @@ It is the same update, with the same backup. After it, `Update_OpenAmika.bat` is
 5. **STEP 5 — Start her** from the new folder. She may ask your name and city again; her memories are all there.
    Delete the old folder once she remembers you.
 
+**What changes when you update.** Her pages answer at `localhost` and `127.0.0.1` on this PC, and over Tailscale
+through Tailscale Serve with https, the way `Tailscale_Serve_OpenAmika.bat` sets it up (a `tailscale serve --http`
+mapping is not answered). A reverse proxy of your own, or any other name, needs that name in
+`OPENAMIKA_ALLOWED_HOSTS` ([speech/README.md](speech/README.md) says how). A script of your own that posts to her
+Discord and Telegram service (port 5215) sends the header `X-Build-F-Action: messengers` and a JSON body, or it gets
+`403` or `415` ([docs/MESSENGERS.md](docs/MESSENGERS.md)). The Tools page shows her helpers' keys as
+`__OPENAMIKA_KEEP_SECRET__` (a save keeps them), and the diagnose zip leaves out what she heard and said.
+
 ## About her
 
 Amika is a Live2D anime girl who talks with you by voice and text in real time, remembers you, and lives with you
@@ -275,6 +283,9 @@ supports Chinese, since her prompts are written in it (`llama3.3:70b`, for one, 
 
 Semi-Local, the text of what you say, her memories that the turn needs and her camera's description go to OpenRouter;
 your voice and the camera pictures stay on your PC. Fully Local (and without a helper), nothing leaves your PC.
+Whether OpenRouter's providers may keep that text or train on it is set in your OpenRouter account's
+[privacy settings](https://openrouter.ai/settings/privacy). Each of her models uses one fixed provider: if your settings
+rule it out, that model's replies fail until you pick another model on Setup → Brain.
 
 To start her memory over later: Setup page → Danger zone → **Wipe memory**. She forgets every conversation and fact,
 and a backup stays in `memory_f\backups\`. If she is still talking, it waits a few seconds, then offers **Force
@@ -306,7 +317,7 @@ To update her: [Updating her](#updating-her-keeps-her-memory).
 | The downloads crawl (about 50 KB/s) | Hugging Face throttles downloads without a token. Ctrl+C, run the setup again, paste a free Read token from [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens) when it asks: it continues where it stopped. |
 | `!! voice MekaHime_Amika  not downloaded: her license was not accepted` | Run `envs\brain\Scripts\python.exe scripts\setup_tts.py` again and type `yes`. |
 | `!! voice MekaHime_Amika  Hugging Face refused the download (HTTP 401)` | Her files are not public yet, or your `HF_TOKEN` is wrong. Set a read token from [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens) in the same window (`$env:HF_TOKEN = "hf_..."`) and run the command again. |
-| `download failed after 4 tries` or `Check the internet connection` | Run the same command again: it continues where it stopped. If huggingface.co cannot be reached from your network, set `$env:HF_ENDPOINT` to a Hugging Face mirror first; every file is still checked. |
+| `download failed after 4 tries` or `Check the internet connection` | Run the same command again: it continues where it stopped. If huggingface.co cannot be reached from your network, set `$env:HF_ENDPOINT` to a Hugging Face mirror first; every file is still checked against the SHA-256 OpenAmika pins for it (a model you choose yourself in `settings.json` is the exception: it is not pinned). |
 | `does not see the GPU (CUDA)` | Update your NVIDIA driver and run the setup again. Without an NVIDIA card: `powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1 --cpu`. |
 | `The filename or extension is too long` | The folder's path is too long for Windows: move OpenAmika to a short folder such as `C:\OpenAmika` and run the setup there. |
 | `settings.json not found` | Run `powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1` first. |
@@ -329,8 +340,9 @@ To update her: [Updating her](#updating-her-keeps-her-memory).
 Every part writes a log in `logs\`. For anything else, run `envs\brain\Scripts\python.exe launch.py --diagnose`: it
 writes one zip in `logs\` (the startup checks, the end of each log, your settings without keys, versions, free disk and
 GPU memory). Attach it when you ask on [Discord](https://discord.gg/mekahime) or open an
-[issue](https://github.com/zeekk0/OpenAmika/issues). Using an AI coding agent? Point it at
-[README_IF_YOU_ARE_AI_AGENT.md](README_IF_YOU_ARE_AI_AGENT.md).
+[issue](https://github.com/zeekk0/OpenAmika/issues). The zip leaves out what she heard, what she said and what people
+wrote her, but a log can still hold personal details (names, places, folders): read it before you post it publicly, or
+send it privately. Using an AI coding agent? Point it at [README_IF_YOU_ARE_AI_AGENT.md](README_IF_YOU_ARE_AI_AGENT.md).
 
 ## Optional add-ons
 
@@ -354,7 +366,11 @@ GPU memory). Attach it when you ask on [Discord](https://discord.gg/mekahime) or
 - **Text her** on Discord or Telegram ([docs/MESSENGERS.md](docs/MESSENGERS.md)). Her bot lives on your own Discord
   server: the bot must share a server with you before a DM works.
 - **Your phone**: `Tailscale_Serve_OpenAmika.bat` makes her reachable on your own devices over
-  [Tailscale](https://tailscale.com).
+  [Tailscale](https://tailscale.com) (Tailscale Serve over https; a mapping of your own over plain http is not
+  answered, and Tailscale Funnel stays off for her port, see [speech/README.md](speech/README.md)). From a device
+  there, her helpers cannot be set up, tested or started (do that on this PC); everything else her pages offer can be
+  done from it, including accepting the smart-home safety statement and approving a helper's request, either of
+  which can start a helper already set up on this PC.
 - **Desktop pet**: she stands on your desktop by herself, always on top of your other windows. Press **Desktop pet**
   on the Use page ([below](#desktop-pet-mode)).
 
