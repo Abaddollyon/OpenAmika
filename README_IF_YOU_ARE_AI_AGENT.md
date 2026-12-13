@@ -132,11 +132,20 @@ everything this launcher started. Every process binds 127.0.0.1.
 | Hermes Agent (optional helper) | `%LOCALAPPDATA%\hermes\bin\hermes.exe gateway` (`config/tools.json` `autostart`) | its own (`%LOCALAPPDATA%\hermes`) | 8642 (`HERMES_URL`) | `GET /health` (no auth), `GET /health/detailed` (bearer `API_SERVER_KEY`) | OpenRouter (its own model) |
 | nanoMuse (optional helper) | `Nanomuse\venv\Scripts\nanomuse.exe serve --config Nanomuse\data\config.toml` (`autostart`) | `Nanomuse\venv` (Python 3.11) | 8787 (`NANOMUSE_URL`) | `GET /api/health` (no auth), `GET /api/settings` (`llm_ready`, bearer = `<data_dir>/server_token`) | OpenRouter (its own model) |
 
+The messengers service, the embedder, the vision service and her voice server (on a loopback address) answer only a
+`Host` of `localhost`, `127.0.0.1` or `[::1]`, any port, else 400 (the messengers service also refuses any `Origin`,
+and a POST without `X-Build-F-Action: messengers` and a JSON body: [docs/MESSENGERS.md](docs/MESSENGERS.md); the
+embedder refuses any `Origin` with 403 and a `POST /embed` without `Content-Type: application/json` with 415, and
+with `--host 0.0.0.0` answers any name and any request without an `Origin`; the voice server and the brain serve
+Socket.IO over WebSocket only, so a client connects with `transports=["websocket"]`); the speech gateway's rule is §8
+(**Phone**), the brain's `brain/f_local.py` (§3).
+
 Environment variables `launch.py` passes to the core (from `settings.json`): `HANE_HOST`, `HANE_PORT`, `HANE_URL`
 (the brain), `AMIKA_CHAT_URL`, `YUMEHA_HOST`, `YUMEHA_PORT` (speech), `YUMEHA_MODEL` (`speech/models`),
 `YUMEHA_DEVICE` (`speech_device`), `AMIKA_LOCAL_MODEL_URL`, `AMIKA_TTS_URL`, `AMIKA_TTS_CHARACTER`,
 `AMIKA_MESSENGERS_PORT` / `AMIKA_MESSENGERS_URL` (`messengers_port`), `AMIKA_EMBEDDING_URL` (with an `embedder`
-block), `AMIKA_VLM_URL` (with vision on).
+block), `AMIKA_VLM_URL` (with vision on). Speech also reads `OPENAMIKA_ALLOWED_HOSTS` from the environment the
+launcher was started in (not from `settings.json`): more `Host` names it answers under (§8, **Phone**).
 
 **A voice turn**: mic PCM (browser) → `WS /ws/dialog` → Silero VAD + SenseVoiceSmall STT (speech) → brain
 `message` → surface four-liner (spoken at once) → deep stream → `speech/hane_parser.py`
@@ -155,13 +164,14 @@ and the interactive map at `/flow`. Socket protocol: [brain/PROTOCOL.md](brain/P
 |---|---|
 | `launch.py` | the launcher: grace cleanup of an earlier instance of this folder, a reserved port moved (`move_reserved_ports`), pre-flight (`--check`), start order, the one-console dashboard (a core row that is not up says why: `start_failure`), Ctrl+C stops all; `--wipe-memory [--force]`, `--diagnose`; writes `logs/preflight.json`, `logs/instance.json`, `logs/launcher.log`, `logs/diagnose-*.zip` (and `settings.json` when a port moved, the old one in `settings.json.bak`) |
 | `Update_OpenAmika.bat` (`scripts/update_openamika.ps1`) / `update_openamika.sh` | update a git clone in place (Windows / Linux): refuses while she runs, zips her memory and settings into `backups/update-<yyyyMMdd-HHmm>.zip`, `git stash` / `pull --ff-only` / `stash pop` (a conflict keeps the person's version), then the setups' checks and, when something changed, the setups (§5.7) |
-| `Start_OpenAmika.bat` / `Stop_OpenAmika.bat` (`Stop_OpenAmika.ps1`) and `start_openamika.sh` / `stop_openamika.sh` | start (reads `brain_python` from `settings.json`, fallback `envs/brain/bin/python` on Linux; Windows `.bat` sets `OPENAMIKA_PAUSE_ON_ERROR=1`, so a launcher that fails keeps its window open and names `logs\launcher.log`; Linux `./start_openamika.sh` sets `OPENAMIKA_PAUSE_ON_ERROR=0` and forwards args to `launch.py`) / stop exactly what this folder started (Windows: by script path, `logs/instance.json`, and a launcher that this folder's brain python runs as a relative `launch.py`; `.bat` ends with `pause`, so from a terminal without a console use `powershell -NoProfile -ExecutionPolicy Bypass -File Stop_OpenAmika.ps1`; Linux: `./stop_openamika.sh` delegates to `launch.py --stop`, and `--check` delegates to `launch.py --is-running`, exiting 0 when stopped, 1 when running, or 2 on error) |
+| `Start_OpenAmika.bat` / `Stop_OpenAmika.bat` (`Stop_OpenAmika.ps1`) and `start_openamika.sh` / `stop_openamika.sh` | start (reads `brain_python` from `settings.json`, fallback `envs/brain/bin/python` on Linux; Windows `.bat` sets `OPENAMIKA_PAUSE_ON_ERROR=1`, so a launcher that fails keeps its window open and names `logs\launcher.log`; Linux `./start_openamika.sh` sets `OPENAMIKA_PAUSE_ON_ERROR=0` and forwards args to `launch.py`) / stop exactly what this folder started (Windows: by script path, `logs/instance.json`, and a launcher that this folder's brain python runs as a relative `launch.py`; `.bat` ends with `pause`, so from a terminal without a console use `powershell -NoProfile -ExecutionPolicy Bypass -File Stop_OpenAmika.ps1`; Linux: `./stop_openamika.sh` delegates to `launch.py --stop`, and `--check` delegates to `launch.py --is-running`, exiting 0 when stopped, 1 when running, or 2 on error, run with the `brain_python` of `settings.json`, else `envs/brain/bin/python`, else any Python 3.9+, found with `scripts/setup_linux.sh`'s helpers (in a folder where that file is missing or damaged the stop says so and takes the first of `envs/brain/bin/python`, `python3` and `python` that is 3.9+; start and update stop there); each `.sh` finds its folder through a link to it, and started with `sh` (dash, or bash in POSIX mode) hands over to bash; on Linux `brain/.env` and `config/tools.json` are written readable by her user only, 0600) |
 | `pet.py`, `Start_OpenAmika_Pet.bat`, `brain/requirements-pet.txt`, `speech/pet_window.py` | her desktop pet window (Windows only, §8.2): `launch.py --pet` (what the `.bat` runs) opens it instead of the browser; the Use page's **Desktop pet** button opens it from the page (`speech/pet_window.py` is the gateway's side of that button: standard library only); the optional pywebview it needs |
-| `Tailscale_Serve_OpenAmika.bat` | maps `https://<machine>.<tailnet>.ts.net:8447/` to the speech port with Tailscale Serve (`off` removes it) |
-| `scripts/setup_windows.ps1` / `scripts/setup_linux.sh` | platform entry points: find Python 3.11, else 3.12 (`py -3.11`, `python3.11`, `python`, then 3.12 on Windows; on Linux, tries all 3.11 sources — `python3.11`, `python3`, `python`, `uv`, `pyenv`, `mise` — before falling back to 3.12, while `--check`/`--help`/`--python` work with any stdlib Python 3.9+ without needing ambient 3.11/3.12), and run `scripts/setup_core.py`; started from Windows Explorer, `setup_windows.ps1` waits for Enter |
+| `Tailscale_Serve_OpenAmika.bat` | maps `https://<machine>.<tailnet>.ts.net:8447/` to the speech port with Tailscale Serve (`off` removes it); refuses to when `chat_port` is 8447 too, since the gateway answers her Tailscale name only on another port than its own (Windows only; on Linux run its `tailscale serve --bg --https=8447 http://127.0.0.1:53000` line yourself) |
+| `scripts/setup_windows.ps1` / `scripts/setup_linux.sh` | platform entry points: find Python 3.11, else 3.12 (`py -3.11`, `python3.11`, `python`, then 3.12 on Windows; on Linux, tries all 3.11 sources — `python3.11`, `python3`, `python`, `uv` (on PATH, else where uv's installer puts it: `$XDG_BIN_HOME`, `~/.local/bin`, `~/.cargo/bin`, which the terminal that ran the installer does not have on PATH yet), `pyenv`, `mise` — before falling back to 3.12, while `--check`/`--help`/`--python` work with any stdlib Python 3.9+ without needing ambient 3.11/3.12), pass the caller's folder and shell on (`OPENAMIKA_CALLER_DIR`, `OPENAMIKA_CALLER_SHELL`) and run `scripts/setup_core.py`; started from Windows Explorer, `setup_windows.ps1` waits for Enter |
 | `scripts/setup_core.py` | her brain, ears, memory and eyes: the optional Hugging Face token first, `envs/brain`, `envs/speech`, `envs/embed`, `envs/vision`, SenseVoiceSmall, bge-m3, Qwen3-VL-2B (or the models an existing `settings.json` names; their big weight files fetched resumably first), then `settings.json`, `brain/.env`; `--check`, `--cpu`, `--vision auto|on|off`, `--reinstall`, `--no-token-prompt` |
 | `scripts/setup_tts.py` | her voice, her Live2D model and the paper doll from Hugging Face (license prompt first) and the voice server in `vendor/tts-engine`; `--verify`, `--assets-only`, `--from-dir`, `--accept-voice-license`, `--skip-paper-doll`, `--cpu`, `--self-test` |
 | `scripts/MekaHime_Amika.manifest.json` | every file of `MekaHime/MekaHime_Amika` at the pinned revision with its size and SHA-256 (250 files, `VOICE_REV`), and in its `paper_doll` block the paper doll's 70 files (`live2d/Host/`, at `PAPER_DOLL_REV`) |
+| `scripts/default_models.manifest.json` | the two default Hugging Face models at pinned commits (`BAAI/bge-m3` @ `5617a9f6`, `Qwen/Qwen3-VL-2B-Instruct` @ `89644892`) with the size and SHA-256 of every file their loaders read (11 and 10 files), and under `unread` the names of each commit's other files, which no loader reads; read by `setup_core.py`, `embed_server.py` and `vlm_service.py` |
 | `scripts/download_sensevoice.py` | SenseVoiceSmall into `speech/models/` (6 files, SHA-256 pinned, ModelScope then Hugging Face; `--verify`) |
 | `settings.example.json` | template of `settings.json` (interpreters, ports, devices, TTS, embedder, vision, services) |
 | `.env.example` | template of `brain/.env` (secrets only; lists every variable the code reads) |
@@ -175,16 +185,18 @@ and the interactive map at `/flow`. Socket protocol: [brain/PROTOCOL.md](brain/P
 | `brain/f_persona.py` | Setup page persona editing and the OpenRouter key endpoint (writes `brain/.env`) |
 | `brain/f_reset.py` | wipe her memory / reset everything (with backups): one short wait (`wait_s`), `force`, the busy reasons in words; `wipe_offline` for `launch.py --wipe-memory` while she is not running |
 | `brain/f_tools.py`, `brain/iot_disclaimer.py` | the tools layer (MCP client, capability block, post-speech clerk, agent jobs, agent health and autostart); the IoT safety statement rules |
+| `brain/f_local.py` | what the brain answers: a request from a loopback address with a `Host` of `localhost`, `127.0.0.1` or `[::1]`, no `Origin` header and none of the headers a browser adds (`Sec-Fetch-*`, `Sec-Purpose`, `Purpose`; only `GET /` typed into a browser passes, and is redirected to her page): her own programs on this PC, not web pages. Else 400, on every route and on Socket.IO (it wraps webui's app, which serves Socket.IO over WebSocket only) |
 | `brain/embed_server.py` | local embedder (bge-m3 → 768 dims); `--check`, `--download` |
 | `brain/po_contract.py` = `speech/po_contract.py` | the shared output contract: emotion keys, SFX, parsing, template self-check |
 | `brain/表层.txt`, `例子.txt`, `思考.txt`, `scenes.json` (+ `brain/defaults/`) | her persona (§1) |
 | `speech/api.py` | the gateway: pages, STT, `WS /ws/dialog`, TTS client, avatar registry, vision relay, control proxies |
+| `speech/local_guard.py` | who may use the gateway (an ASGI middleware in front of every route): a `Host` of `localhost`, `127.0.0.1`, `::1` or an IP address in `OPENAMIKA_ALLOWED_HOSTS` at any port, a `*.ts.net` name over https or a host name in `OPENAMIKA_ALLOWED_HOSTS` only on a port other than `chat_port`, else 400; a WebSocket or a POST only from the page's own origin or a program (no `Origin`), and a GET under `/api/` not for another site's page, else 403; at most 64 MB per request (413); every page and every 304 with `frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN` (§8, **Phone**) |
 | `speech/hane_parser.py`, `sentence_splitter.py`, `tts_emotion.py`, `tts_pause.py`, `tts_sfx.py`, `tts_text.py`, `voice_adapter.py`, `stt_carry.py` | streaming parse, sentence split, emotion tags, pauses, SFX tags, what her voice reads (capitals, dashes, ellipses), V2→V1 voice tags, carry-over of forced STT splits |
 | `speech/model.py`, `speech/utils/` | SenseVoice model code (FunAudioLLM, MIT); `speech/models/` holds the weights (not in git) |
 | `vendor/tts-engine/main.py` | her voice server (MIT, derived from the OpenSakura voice server); everything else in that folder is built by `setup_tts.py` |
 | `vision/vlm_service.py` | her eyes: a small local VLM describing the camera feed; `--check`, `--download` |
 | `messengers/service.py`, `core.py` | "Text her" on Discord / Telegram (`config/messengers.json`) |
-| `ui/` | the pages: `use.*` (stage, power, mic, telemetry, first-run wizard), `setup.*`, `tools.*`, `about.*`; `common.js` (nav, the health light), `live2d-engine.js` (Live2D playback, lipsync), `vendor/` (PixiJS, pixi-live2d-display, Live2D Cubism Core) |
+| `ui/` | the pages: `use.*` (stage, power, mic, telemetry, first-run wizard), `setup.*`, `tools.*`, `about.*`; `common.js` (nav, the health light), `live2d-engine.js` (Live2D playback, lipsync), `vendor/` (PixiJS, pixi-live2d-display, Live2D Cubism Core), `fonts/` (the pages' fonts, each family with its `OFL.txt`: Fraunces, Rajdhani, Plus Jakarta Sans, and of Noto Serif JP only the 30 files of 124 that hold what the pages set in it; no page loads a font from another site: `tests/test_ui_fonts.py`) |
 | `avatar/models/` | Live2D models, one folder each (`Amika/` and the paper doll `Host/` from `setup_tts.py`); `avatar/retarget_motions.py` reuses motions on another model |
 | `servers/openamika-agents`, `servers/openamika-iot` | first-party MCP servers: task agents (Hermes Agent, nanoMuse: `adapters/hermes.py`, `adapters/nanomuse.py`) and the Zigbee smart home |
 | `IoT/` | Windows setup for the smart home (CP210x driver, mosquitto, a zigbee2mqtt serial patch) |
@@ -202,19 +214,20 @@ and the interactive map at `/flow`. Socket protocol: [brain/PROTOCOL.md](brain/P
 | **the paper doll** (her helpers' stand-in, MekaHime's folded-paper shrine doll): `host.model3.json`, `host.moc3` (Cubism 5), `host.physics3.json`, `host.cdi3.json`, `host.2048/texture_00.png`, 64 `*.motion3.json` (`idle` 15, `talk` 14, `listen` 7, `think` 6, `happy` 9, `worried` 6, `surprise` 7), `banks.json` (`"role": "agent"`, its place on the stage) | the Use page, beside her while a task agent is switched on (§8.1) | same repository, `live2d/Host/`, at its own revision `PAPER_DOLL_REV` (`b3ffaf59`, the upload of 2026-11-05; an empty one downloads nothing and its row says so) | 70 files, 2.3 MB | `avatar/models/Host/` | size + SHA-256 of every file (the manifest's `paper_doll` block); every file the `.model3.json` names exists; `banks.json` says `"role": "agent"`; an edited `banks.json` is kept | `setup_tts.py` |
 | SenseVoiceSmall (`model.pt`, `config.yaml`, `configuration.json`, `am.mvn`, `chn_jpn_yue_eng_ko_spectok.bpe.model`, `tokens.json`) | speech recognition | ModelScope `iic/SenseVoiceSmall`, fallback Hugging Face `FunAudioLLM/SenseVoiceSmall` (not `tokens.json`) | 937 MB | `speech/models/` | size + SHA-256 (`download_sensevoice.py`) | `setup_core.py` |
 | Silero VAD | voice activity | inside the `silero-vad` pip package | small | `envs/speech` | – | `setup_core.py` |
-| BAAI/bge-m3 | her memory's embeddings | Hugging Face `BAAI/bge-m3` | ~2.3 GB | the Hugging Face cache (`HF_HOME`, default `~/.cache/huggingface/hub`) | loaded once by `embed_server.py --download` | `setup_core.py` (else the first start) |
-| Qwen3-VL-2B-Instruct | her eyes | Hugging Face `Qwen/Qwen3-VL-2B-Instruct` | ~4.3 GB | the Hugging Face cache | `vlm_service.py --download` loads its processor | `setup_core.py` with vision |
+| BAAI/bge-m3 | her memory's embeddings | Hugging Face `BAAI/bge-m3` @ `5617a9f6` (pinned) | ~2.3 GB | the Hugging Face cache (`HF_HOME`, default `~/.cache/huggingface/hub`) | size + SHA-256 of its 11 files (`scripts/default_models.manifest.json`), and nothing else in its folder that a loader may read; then loaded once, offline, by `embed_server.py --download` | `setup_core.py` (else the first start) |
+| Qwen3-VL-2B-Instruct | her eyes | Hugging Face `Qwen/Qwen3-VL-2B-Instruct` @ `89644892` (pinned) | ~4.3 GB | the Hugging Face cache | size + SHA-256 of its 10 files, and nothing else in its folder that a loader may read; then `vlm_service.py --download` loads its processor, offline | `setup_core.py` with vision |
 | GPT-SoVITS code | voice server | `RVC-Boss/GPT-SoVITS` @ `b4570b876f5c` (git, or the zip checked by a tree SHA-256) | tens of MB | `vendor/tts-engine/GPT-SoVITS/` | commit; `TTS_infer_pack/TTS.py` SHA-256 | `setup_tts.py` |
 | HuBERT, RoBERTa, ERes2NetV2 speaker model | voice server | Hugging Face `lj1995/GPT-SoVITS` @ `8f88575` | 948 MB | `GPT-SoVITS/GPT_SoVITS/pretrained_models/` | size + SHA-256 | `setup_tts.py` |
 | fastText `lid.176.bin`, G2PW (Chinese polyphones), nltk data, ffmpeg (Opus only) | voice server | dl.fbaipublicfiles.com; `XXXXRT/GPT-SoVITS-Pretrained` @ `0c47645`; nltk_data @ `550b662`; gyan.dev 8.0.1 (Windows) / system `ffmpeg` on `PATH` when `libopus`-capable, else BtbN's rolling `linux64` build (Linux) | 131 MB; 589 MB zip; 5 MB; 106 MB | `vendor/tts-engine/...` | size + SHA-256 (Linux fallback verified by size + SHA-256 from GitHub's release API) | `setup_tts.py` |
 | LLMs (default preset) | the four roles | OpenRouter (Semi-Local, recommended): `deep` = `z-ai/glm-5` (no reasoning), `surface` and `reflection` = `deepseek/deepseek-v4.1-flash`, `memory_write` = `z-ai/glm-5.3`; or, Fully Local, an Ollama model of 27B or more (§5.4) | – (Ollama: 17 GB for a 27B model, 43–47 GB for a 70B one) | the cloud / Ollama | – | the person (key or `ollama pull`) |
 
-`HF_ENDPOINT` (a Hugging Face mirror) is honored by `setup_tts.py`, as by huggingface_hub; every file is still checked
-against its pinned SHA-256. `MekaHime/MekaHime_Amika` is public from OpenAmika's public release on; before that,
-`setup_tts.py` needs a read token in `HF_TOKEN` (or a saved `hf auth login`), which it sends to huggingface.co only:
-never to the CDN it redirects to, never to a mirror (with `HF_ENDPOINT` set it logs `… your Hugging Face token … is
-not sent to a mirror` and downloads anonymously), and it never prints or stores it. License text:
-https://huggingface.co/MekaHime/MekaHime_Amika/blob/main/LICENSE
+`HF_ENDPOINT` (a Hugging Face mirror) is honored by `setup_tts.py` and `setup_core.py` (and by the embedder and vision
+services when they fetch a missing pinned file), as by huggingface_hub; every file is still checked against its pinned
+SHA-256 (a model chosen in `settings.json` is not pinned). `MekaHime/MekaHime_Amika` is public from OpenAmika's public
+release on; before that, `setup_tts.py` needs a read token in `HF_TOKEN` (or a saved `hf auth login`), which it sends
+to huggingface.co only: never to the CDN it redirects to, never to a mirror (with `HF_ENDPOINT` set it logs `… your
+Hugging Face token … is not sent to a mirror` and downloads anonymously), and it never prints or stores it. License
+text: https://huggingface.co/MekaHime/MekaHime_Amika/blob/main/LICENSE
 
 Disk of a full install with her eyes, computed on 2026-11-09 from the pinned files and wheels (uv resolution of
 every requirements file for cp311-win_amd64; each wheel's unpacked size read from its zip directory; the model
@@ -224,9 +237,10 @@ G2PW 0.64 GB, ffmpeg 0.2 GB, fastText 0.13 GB, GPT-SoVITS), the models ~8 GB (Se
 Qwen3-VL-2B 4.27 GB, her voice, model and paper doll 0.48 GB) and pip's download cache ~6.2 GB (`pip cache purge`, run
 with any of the environments' pythons, gives that back once the setup is done). Without her eyes: about 28 GB. One
 earlier install measured 43 GB: transformers then also fetched bge-m3's safetensors (2.3 GB) from the converter
-bot's pull request, which `setup_core.py` now stops (`DISABLE_SAFETENSORS_CONVERSION`). Downloads: ~11 GB for
-`setup_windows.ps1` / `setup_linux.sh`, ~5.5 GB for `setup_tts.py`. Two CUDA torch builds are downloaded: 2.10.0 for the core
-environments, 2.9.1 for the voice server.
+bot's pull request, which no longer happens (bge-m3 loads from its pinned files, offline; for a model chosen in
+`settings.json`, `setup_core.py` sets `DISABLE_SAFETENSORS_CONVERSION`). Downloads: ~11 GB for `setup_windows.ps1` /
+`setup_linux.sh`, ~5.5 GB for `setup_tts.py`. Two CUDA torch builds are downloaded: 2.10.0 for the core environments,
+2.9.1 for the voice server.
 
 Python: 3.11 is the tested one; 3.12 is allowed, since every pinned package of the five environments has a cp312
 wheel (or is the same pure-Python sdist 3.11 builds: jieba, crcmod, oss2, antlr4-python3-runtime, docopt, distance).
@@ -238,7 +252,7 @@ the four core environments alone would resolve on 3.13.
 Prerequisites: Windows 10/11 or Linux (Ubuntu / Arch, x86_64, glibc ≥ 2.28); an NVIDIA GPU (RTX 20-series or newer; 8 GB VRAM for her ears, memory and voice,
 16 GB with her eyes) with a recent driver (CUDA 12.8); for her LLM an OpenRouter key (recommended) or, Fully Local, Ollama with a
 model of 27B or more and the GPU memory for it (§5.4); Python 3.11 64-bit (Windows: python.org with "Add python.exe to PATH" or
-`winget install -e --id Python.Python.3.11`; Ubuntu 24.04: `sudo apt install git python3.12 python3.12-venv`; Ubuntu/Debian with 3.11: `sudo apt install git python3.11 python3.11-venv`; Arch or any distro with `uv`: `uv python install 3.11`, since Arch's system `python` is 3.13+; 3.12 works, 3.13 does not, §4); Git; ~40 GB free disk; ~16 GB of
+`winget install -e --id Python.Python.3.11`; Ubuntu 24.04: `sudo apt install git python3.12 python3.12-venv`; Ubuntu/Debian with 3.11: `sudo apt install git python3.11 python3.11-venv`; Ubuntu 26.04, whose `python3` is newer than 3.12 and whose apt has no 3.11 or 3.12: `sudo apt install git curl`, `curl -LsSf https://astral.sh/uv/install.sh | sh`, `~/.local/bin/uv python install 3.11`; Arch or any distro with `uv`: `uv python install 3.11`, since Arch's system `python` is 3.13+; 3.12 works, 3.13 does not, §4); Git; ~40 GB free disk; ~16 GB of
 downloads; 30–60 minutes. The human README's STEP 1–7 is this same sequence: STEP 1 Python and Git, STEP 2 PowerShell
 in the folder she will live in, STEP 3 the clone (§5.1), STEP 4 `setup_windows.ps1` (§5.2), STEP 5 `setup_tts.py`
 (§5.3), STEP 6 `Start_OpenAmika.bat` (§5.5), STEP 7 the OpenRouter key pasted in her first-run window (§5.4). Clone
@@ -297,9 +311,9 @@ OpenAmika setup summary (909 s)
   OK speech recognition  envs\speech\Scripts\python.exe (Python 3.11.9, created; speech/requirements.txt installed; torch 2.10.0+cu128, CUDA OK on NVIDIA GeForce RTX 5080)
   OK speech model        speech/models/ (SenseVoiceSmall, 6 files verified by SHA-256)
   OK memory (embedder)   envs\embed\Scripts\python.exe (Python 3.11.9, created; brain/requirements-embedder.txt installed; torch 2.10.0+cu128, CUDA OK on NVIDIA GeForce RTX 5080)
-  OK memory model        BAAI/bge-m3 in the Hugging Face cache (...\hub\models--BAAI--bge-m3, downloaded)
+  OK memory model        BAAI/bge-m3 at 5617a9f61b02 in the Hugging Face cache (...\hub\models--BAAI--bge-m3), its 11 files checked against their pinned SHA-256 (11 downloaded)
   OK vision (her eyes)   envs\vision\Scripts\python.exe (Python 3.11.9, created; vision/requirements.txt installed; torch 2.10.0+cu128, CUDA OK on NVIDIA GeForce RTX 5080)
-  OK vision model        Qwen/Qwen3-VL-2B-Instruct in the Hugging Face cache (...\hub\models--Qwen--Qwen3-VL-2B-Instruct, downloaded)
+  OK vision model        Qwen/Qwen3-VL-2B-Instruct at 89644892e4d8 in the Hugging Face cache (...\hub\models--Qwen--Qwen3-VL-2B-Instruct), its 10 files checked against their pinned SHA-256 (10 downloaded)
   OK settings.json       created from settings.example.json (interpreters in envs\, speech on cuda:0, vision on)
   -- brain/.env          created from .env.example; no OpenRouter key yet: the first-run wizard on the Use page takes it (or put it after OPENROUTER_API_KEY= in brain\.env); fully local with Ollama needs none
 ==============================================================================
@@ -332,16 +346,49 @@ in place takes about a minute.
   (`envs\<name>\python.exe`).
 - A folder longer than 100 characters prints `WARNING: <folder> is N characters long. Windows cannot load some
   program files (DLLs) deep in the environments from a folder that long …` before anything is installed.
-- The two Hugging Face models: `prefetch_weights` asks the Hub API (`/api/models/<repo>/revision/main?blobs=true`)
-  for the main commit and fetches the big weight files the loader reads (the top folder's `*.safetensors`, else
-  `pytorch_model*.bin`) into `models--<org>--<name>/snapshots/<commit>/` itself, through a `.part` file a re-run
-  continues, checked against the listed SHA-256, with a progress line every 10 s (`model.safetensors: 1,024 / 4,255
-  MB (24%), 8.1 MB/s, 3.2 GB left, about 7 min`; a slow anonymous download names the token). huggingface_hub 1.33
-  (what the environments get) downloads to a per-process temporary file and deletes it on failure, so without this an
-  interrupted 4.3 GB file started over. The loader (`embed_server.py --download`, `vlm_service.py --download`) then
-  fetches only the small files, with `DISABLE_SAFETENSORS_CONVERSION=1` (else transformers also downloads bge-m3's
-  safetensors, 2.3 GB, from the converter bot's pull request). SenseVoiceSmall resumes on ModelScope (it honours
-  Range) and shows MB/s and what is left too.
+- The two Hugging Face models: `pinned_snapshot` fetches each file `scripts/default_models.manifest.json` pins from
+  `<repo>/resolve/<commit>/<path>` (never main; from the mirror `HF_ENDPOINT` names, too) into
+  `models--<org>--<name>/snapshots/<commit>/` of the Hugging Face cache, through a `.part` file a re-run continues,
+  with a progress line every 10 s (`model.safetensors: 1,024 / 4,255 MB (24%), 8.1 MB/s, 3.2 GB left, about 7 min`; a
+  slow anonymous download names the token). Each file is checked against its pinned size and SHA-256: a download
+  stops as soon as more bytes came than the pinned file has (a mirror that announces no size cannot fill the disk),
+  and one that does not match is deleted. A file already at a pinned path whose bytes are not the pinned ones is
+  deleted and downloaded again (a link there is removed, not what it points at: in a cache huggingface_hub filled,
+  its blob stays). `config.json` comes last, and `refs/main` is written if the cache has none. A file or folder
+  there that the commit does not have (a `model.safetensors` or `processor_config.json` a mirror served, say) is
+  moved out of it, before the downloads and once more after them, since a loader may read it as part of the model:
+  into `models--<org>--<name>/openamika-set-aside/<commit>/` at the same path (a rename; a link moves as a link; a
+  name taken there gets ` (2)`, and so does a folder on the way there that is a link or a file set aside earlier, so
+  nothing is ever moved through a link; the line `moved … out of … to … (<size>)` says where). The cache is shared
+  with other programs, so what the commit does not have is moved, not deleted, and huggingface_hub's cache listing
+  (`hf cache scan`) does not count the set-aside folder: delete it yourself when nothing needs it. The commit's other
+  files, which no loader reads (the manifest's `unread` names), stay. A model id in `settings.json` that differs from
+  a pinned one only in case (`baai/bge-m3`, which the Hub takes for the same repository) or by a space or a slash
+  around it is the pinned model (`setup_core.pinned_repo`). The loader (`embed_server.py --download`,
+  `vlm_service.py --download`) then runs offline, as the check that the snapshot loads. On every start the services
+  load that folder offline after the same check (hashes in `envs\<name>\openamika-verified.json`; one that cannot be
+  written stops nothing, a line says so and the next start hashes again), fetching a missing pinned file the same
+  way; with `HF_HUB_OFFLINE` (or `TRANSFORMERS_OFFLINE`) set they download, move and write nothing (not even that
+  file: the hashes are kept for that run only, so a file the setup or an online start has not recorded there is
+  hashed again at each such start), and a missing, different or extra file stops the start with a line naming it.
+  A folder whose size cannot be read (a folder inside it that may not be listed) is set aside all the same, its line
+  saying `(its size could not be read)`. `--check` (`setup_core.py`, `embed_server.py`) writes nothing either: its
+  row names what it found. The launcher's pre-flight runs `embed_server.py --check`: its `embedder check` row reads `-- …
+  not cached yet: the first start downloads it (~2.3 GB for bge-m3)` when the snapshot folder is not there at all,
+  and `-- … is not as pinned in the Hugging Face cache, which the first start puts right: <what>` when it holds a
+  file the commit does not have or lacks a pinned file (`setup_core.NotAsPinned`: what, and how much is to
+  download). `vlm_service.py --check` looks at its imports only, so with her eyes on the launcher checks their
+  pinned snapshot itself, read only (`launch.vision_snapshot`, through `setup_core`), and its `vision check` row
+  begins with the same words (for a vision model without a pin, chosen in `settings.json`, it says `not cached yet`
+  when the cache has no snapshot of it). With `HF_HUB_OFFLINE` (or `TRANSFORMERS_OFFLINE`) set in the launcher's
+  environment, which the services inherit, any of these rows is `!!` and names the variable that is set: that
+  start cannot download or move anything. A model chosen in `settings.json` is not pinned: `prefetch_weights` gets
+  its main commit and big weight files from the Hub API listing (`/api/models/<repo>/revision/main?blobs=true`),
+  checked against the SHA-256 listed there, and its loader fetches the rest, with `DISABLE_SAFETENSORS_CONVERSION=1`
+  (else transformers also downloads a safetensors copy from the converter bot's pull request). huggingface_hub 1.33
+  (what the environments get) downloads to a per-process temporary file and deletes it on failure, so without the
+  `.part` files an interrupted 4.3 GB file started over. SenseVoiceSmall resumes on ModelScope (it honours Range) and
+  shows MB/s and what is left too.
 - `--check` also reports a requirements file that changed since it was installed (`… changed since it was installed
   into envs\brain: run this script without --check`), the case after a `git pull`.
 - Verify without installing anything: `powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1 --check`
@@ -703,8 +750,10 @@ her voice server; the old file stays as `settings.json.bak`); its row reads `-- 
 Windows (excluded range 52950-53049: …) — moved to 53050 in settings.json (chat_port); her page is now
 http://localhost:53050`. A port a program holds is never moved (`!! … is in use by pid …`). Rows for
 Ollama appear when a role runs on it (§5.4), rows for her helpers when one is switched on (`agent hermes`, `hermes
-key`, `agent nanomuse`, §8.1). The same report is saved to `logs/preflight.json` and shown on the Setup
-page and in the health light.
+key`, `agent nanomuse`, §8.1; a helper's address as `scheme://host:port` only, `launch.shown_url`, so a user name,
+password, path or query written into `HERMES_URL` or `NANOMUSE_URL` is not in the report, the dashboard or the
+diagnose zip). The same report is saved to `logs/preflight.json` and shown on the Setup page and in the health
+light.
 
 `Start_OpenAmika.bat` opens a console titled OpenAmika with a dashboard that redraws in place: the pre-flight
 problems, then one row per service (`Services`: tts; `Core`: embedder, brain, vision, speech, messengers). A spinner
@@ -720,8 +769,11 @@ started by `Start_OpenAmika.bat` prints `OpenAmika stopped with exit code N. The
 A core row that is not up says why after its state (`… — the port is taken: …`, `the environment is broken: the Python
 module flask_socketio is missing — run the setup again (…)`, `the model does not fit in memory: …`, `the key is
 missing or refused: …`, else `its log ends with: <last line>`): `launch.start_failure` reads the pre-flight's port and
-Python rows, then `logs/<name>.log` since its last `--- … starting <name>:` line. The same text goes into
-`logs/preflight.json` as a `<name> start` check (the Setup page and the health light show it). An up brain that cannot
+Python rows, then `logs/<name>.log` since its last `--- … starting <name>:` line, with what she heard, said or was sent
+left out of it first (`log_for_zip`, as for the diagnose zip below). The known errors (`START_FAILURES`) are looked
+for only in lines that name no chat (`SENDER_START`): a Discord channel's name stays in such a line, and a sender's or
+a channel's name is never taken for the reason. The same text goes into `logs/preflight.json` as a
+`<name> start` check (the Setup page and the health light show it). An up brain that cannot
 answer reads yellow `up, but she cannot answer: the key is missing …` (or Ollama down, a model not pulled, `local model
 fit`: the biggest local Ollama model in use plus ~1.5 GB of context and her own ~6 GB, +4 GB with her eyes, against the
 GPU's memory from `nvidia-smi`).
@@ -738,12 +790,30 @@ envs\brain\Scripts\python.exe launch.py --wipe-memory --force # she stops what s
 launcher's and each environment's Python, torch/CUDA in `envs/speech`, each GPU's name, driver and memory, free disk,
 the model of each role, the models Ollama has loaded) and `README.txt`. `brain/.env` is never in it, and every secret
 value the install holds (`brain/.env`, the bot tokens, the helpers' keys, `HF_TOKEN`) and anything shaped like a key or
-a bearer token is replaced by `<removed>` everywhere in it. Without `settings.json` it still writes the zip (logs and
-versions). `--wipe-memory` goes through the running gateway (`POST /api/build_f/wipe` with `Origin` set to it, so the
+a bearer token is replaced by `<removed>` everywhere in it (`known_secrets`, `redact`): a value saved with its scheme
+(`Bearer …`, `Basic …`) or with spaces around it is also cut without them, and each value also in its
+percent-encoded form (a Telegram token's `:` as `%3A` or `%3a`). Without `settings.json` it still writes the zip
+(logs and versions). The log lines that carry what she heard, what she said or what people wrote her (the gateway's partials,
+commits, sentences and `[lang]` lines; a Discord or Telegram message and its sender; the voice server's sentence, and
+the voice model's output under `synthesis failed`) keep their time, service and event but not the words or the sender,
+in `logs/` and in `preflight-last-start.json` alike (launch.py `WORDS_IN_LOGS`, `SENDER_IN_LOGS`, `words_left_out`,
+`log_for_zip`, `without_words`). A sender's name is taken up to the last mark that follows it within 200 characters
+(`: ` before an error, `) is not reachable: `, ` → her: `), since a sender picks the name and it can hold that mark,
+and on over each further mark a second reading could reach (`name_end`: the start report is read twice); an error
+written after the name that holds `: ` keeps only what follows its last one. A new log line that writes such words
+needs a pattern there:
+`tests/test_launch_diagnose_words.py` fails until it has one, when the line writes them with `repr()` or under a name
+those tests follow. An exception's text, a helper agent's own log and a voice server started with `--verbose` are not
+covered, so `README.txt` says to read the zip before posting it publicly.
+`--wipe-memory` goes through the running gateway (`POST /api/build_f/wipe` with `Origin` set to it, so the
 stage is disconnected like a wipe from the page), else the brain; it waits up to 12 s for her to finish and exits 2
 with the busy reasons (then `--force`), 0 when wiped, 1 on failure. With no brain running it does the same
 transaction on disk (`f_reset.wipe_offline`: backup under `memory_f/backups/<id>/`, empty store and transcript, the
-ledger's open rows retired); a port held by something that does not answer like her brain refuses it.
+ledger's open rows retired); a port held by something that does not answer like her brain refuses it. It opens her
+memory with the embedding model the brain uses (`f_reset.embedding_model`, as `f_bridge.install` picks it from
+`config/build_f.json`: `embedding_model`, else `bge-m3-d768` with `embedding_provider: "local"`, else
+`gemini-embedding-2`); a memory that holds another model's vectors is refused as the brain refuses it (`Run
+migrate_embeddings.py first`), with nothing written.
 
 ### 5.6 Other setups
 
@@ -758,8 +828,28 @@ ledger's open rows retired); a port held by something that does not answer like 
   `Copy-Item .env.example brain\.env`, point `brain_python`, `speech_python`, `embedder.python` and `vision.python` in
   `settings.json` at your environments, run `python scripts\download_sensevoice.py`, then `setup_tts.py` as above.
 - **Linux (Ubuntu / Arch)**: follows the same steps in §5.2–§5.7 (`./scripts/setup_linux.sh`, `envs/<name>/bin/python`,
-  `./start_openamika.sh`, `./stop_openamika.sh`, `./update_openamika.sh`). Desktop pet mode (`pet.py`) is Windows-only
-  (§8.2); use the browser UI at `http://localhost:53000`.
+  `./start_openamika.sh`, `./stop_openamika.sh`, `./update_openamika.sh`). Windows-only: desktop pet mode (`pet.py`,
+  §8.2), `Tailscale_Serve_OpenAmika.bat` (on Linux run `tailscale serve --bg --https=8447 http://127.0.0.1:<chat_port>`
+  yourself) and the smart home's `IoT\Setup_IoT_admin.bat`; use the browser UI at `http://localhost:53000`. Her
+  helpers' autostart examples in `config/tools.example.json` are Windows paths, and Hermes keeps its key in
+  `~/.hermes/.env` on Linux (docs/TOOLS.md). `.github/workflows/linux-check.yml` checks her on a fresh Ubuntu 24.04
+  (the README's apt line, Python 3.12), a fresh Ubuntu 26.04 (the README's apt line and uv's Python 3.11 from uv's
+  own installer, with the system's newer `python3` on PATH) and a fresh Arch Linux (uv's Python 3.11), each in a
+  container on GitHub's Ubuntu runner, which has no GPU, with no compiler: both setups with `--cpu` (and `sh
+  ./scripts/setup_linux.sh --check`), a start, her brain, ears, memory and messengers answering their health checks,
+  her pages, a second start, a stop, Ctrl+C, a start in a terminal of its own and that terminal closing (SIGHUP), an
+  update, and which Python the start, stop and update scripts ran with for themselves (their `bash -x` traces: the
+  system's `python3` when there is one, of whatever version, else her brain Python). On Ubuntu 26.04 it also checks
+  the README's sentence about that system's Python against what apt offers there. With the workflow's `voice: full`
+  (by hand, or a push to a `ci/linux-*` branch whose name ends in `-voice`), which accepts her license for that run:
+  the setup's self-test has her say a line on the CPU, `launch.py --check` and her stage (`/api/avatar/models` and
+  each model's files) find her voice, her Live2D model and the paper doll, her voice server answers with her voice,
+  and `/api/tts_say` has her say one English sentence through the running stack whose audio goes to `/api/v1/asr`,
+  which must hear most of its words (her voice is sampled and a take can come out short, so up to three takes, each
+  told in the row). Only what `probe.py outgoing` lets through is uploaded: no model, voice or audio of
+  hers, no file over 5 MB. It runs every Monday, after a push to main that changes what it installs or starts, by
+  hand, and on a push to a `ci/linux-*` branch (`linux-check-ci.yml`); its badge in the README shows the last run on
+  main. The CUDA builds on Linux are untested.
 - **macOS**: untested. `setup_core.py` and `setup_tts.py` have Apple Silicon / non-CUDA paths, but there is no tested
   macOS wrapper or CI coverage.
 
@@ -808,6 +898,14 @@ adds), the file is left with conflict markers and is not JSON any more.
 - Both setups fetch only what changed (a requirements file, the pinned revision of her repository). Stop her first:
   pip cannot replace files a running service holds open on Windows (`Access is denied`, and the summary shows only
   `command failed (1)`).
+- What an install from before 2026-12 notices after the update (README "What changes when you update"): her pages
+  answer at `localhost` and `127.0.0.1`, and over Tailscale only through Tailscale Serve with https; a reverse proxy
+  or another name needs `OPENAMIKA_ALLOWED_HOSTS` (§8, **Phone**). A script of the person's that calls her services
+  follows their rules: a POST to the messengers service sends `X-Build-F-Action: messengers` and a JSON body
+  ([docs/MESSENGERS.md](docs/MESSENGERS.md)), a Socket.IO client of the brain connects over WebSocket only and
+  without an `Origin` ([brain/PROTOCOL.md](brain/PROTOCOL.md)), and one of the voice server over WebSocket only
+  ([vendor/tts-engine/README.md](vendor/tts-engine/README.md)). The Tools page shows the helpers' keys
+  as `__OPENAMIKA_KEEP_SECRET__`, and the diagnose zip leaves out what she heard, said and was sent.
 
 ## 6. Configuration
 
@@ -895,7 +993,50 @@ Not installed by the setup; the core runs without them.
   one 72–96 GB; otherwise Ollama on a second PC (Setup → Brain takes its URL), or, in almost every case the better
   answer, Semi-Local. Fully Local is slower too (§5.4, *How fast*).
 - **Phone**: `Tailscale_Serve_OpenAmika.bat` (needs Tailscale with MagicDNS + HTTPS); one conversation tab at a time.
-  Every page it serves includes the Tools page, whose raw editor shows `config/tools.json` with the helpers' keys.
+  A device on the tailnet can do everything her pages offer except set up, test or start a helper: saving the Tools
+  page's settings, **Test** and **Start** (`POST /api/build_f/tools/config`, `tools/test`, `tools/start`) answer 403
+  `Helpers can be set up and started only on the PC OpenAmika runs on.` (like the desktop pet's buttons, §8.2). The
+  rest works from the phone: her pages, the conversation (`/ws/dialog`), its camera (`/ws/camera`), every setting,
+  approving or answering a helper, accepting the IoT safety statement and the smart-home panel; an approval or an
+  acceptance there can start a helper that is already set up and enabled on this PC. `/ws/vlm_feed` (the camera's
+  frames and her spoken lines) opens only for a caller on this PC itself under a local name (the vision service; her
+  own pages opened on this PC pass that too), never over Tailscale. Every page it serves still includes the Tools page,
+  whose raw editor shows `config/tools.json` with each value that is or may be a key as `__OPENAMIKA_KEEP_SECRET__`
+  (every header; an `env` or `autostart.env` value named or shaped like a key; a value under such a name anywhere in
+  an entry: docs/TOOLS.md lists the rule); `HERMES_URL`, the instructions and the session name show unless they look
+  like a key, and so does a key written into `args`, a server's `url` or a start command.
+  The speech gateway answers a `Host` of `localhost`, `127.0.0.1`, `::1` or an IP address listed in
+  `OPENAMIKA_ALLOWED_HOSTS` at any port. A `*.ts.net` name is answered only as Tailscale Serve hands it on: over https
+  (Serve sends `X-Forwarded-Proto: https` from 127.0.0.1, which uvicorn takes the scheme from) and with a port in
+  `Host` other than `chat_port` (Serve passes the browser's `Host` on with the Serve port, or none on 443; a browser
+  that reaches the gateway itself names `chat_port`, and the `.bat` refuses to map a Serve port equal to it). A Serve
+  mapping over plain http (`tailscale serve --http`) or for TCP is not answered; the `.bat` maps `--https=8447`, and
+  Tailscale Funnel stays off for that port (her pages are for the owner's own devices). Any other `Host` gets 400
+  with what to set up (`OpenAmika answers only at localhost and 127.0.0.1. …`; for a ts.net name `OpenAmika answers
+  her Tailscale name only through Tailscale Serve over https, on a port other than her chat port …`).
+  A reverse proxy of your own needs its names in the environment variable `OPENAMIKA_ALLOWED_HOSTS`, set in the window
+  before `Start_OpenAmika.bat`: comma-separated host names (`*.example.org` for every name under it; a name in another
+  script in its `xn--` form), answered over http and https alike but only on a port other than `chat_port`, or IP
+  addresses, answered at any port and each matching only itself. An entry that is none of these (a URL, a path, a
+  bare `*`, `.example.org`, `;` between names, a space or `user@`) is not used, and `logs/speech.log` says so at
+  start. The proxy sets these headers itself, from 127.0.0.1: `Host` as the browser sent it, port included (nginx
+  `$http_host`, not `$host`), `X-Forwarded-Proto` with the browser's scheme (`$scheme`), never one that came with the
+  request, and `X-Forwarded-For`. Otherwise the page's origin is not the address the gateway was reached at: her
+  sockets (conversation and camera) and every change her pages send are refused (403), and under a ts.net name her
+  pages too (400). A proxy that replaces the `Host` with `127.0.0.1` must at least send `X-Forwarded-For`, or every
+  request through it counts as this PC's own (`pet_window.is_local`); never clear `Origin` to make a proxy work. A TCP
+  forward (`ssh -L`, `netsh interface portproxy`, `tailscale serve --tcp`) sets none of these and is no reverse
+  proxy. The gateway logs once when a request for one of this PC's names carries the `Origin` of a page under another
+  name (a page of another site makes that line too; without a proxy nothing needs to change).
+  A WebSocket or a POST from a page of another origin is refused (403; programs send no `Origin`), and so is a GET or
+  HEAD under `/api/` that a browser sends for a page of another site (`Sec-Fetch-Site` neither `same-origin` nor
+  `none`, a foreign `Origin`, or a prefetch of the address itself: `Sec-Purpose` or `Purpose` without `same-origin`;
+  a page of hers that the browser prerenders sends both with `same-origin` and is answered); a default port (`:443`,
+  `:80`) counts as none in `Origin` and `Host` alike. No response carries CORS headers, and every page and every 304
+  carries `Content-Security-Policy: frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN`, so no other site can
+  show her pages in a frame (the pet window loads the page as its own document, §8.2). The stage backdrop is served
+  only as one of the image types its upload takes, with `X-Content-Type-Options: nosniff` and
+  `Content-Security-Policy: default-src 'none'; sandbox`.
 
 ### 8.1 Her helpers: Hermes Agent, nanoMuse and the paper doll
 
@@ -1003,9 +1144,11 @@ helper's run ended (Hermes's final clarify) is dropped after 30 minutes.
   …\.env`, `OK agent nanomuse  online at http://127.0.0.1:8787`, `OK paper doll  Host · 64 motions — stands in for her
   helpers on the Use page`.
 - While she runs: `GET http://127.0.0.1:53000/api/build_f/tools` → `servers.hermes.kind == "agent"`,
-  `servers.hermes.health.ok == true` (`reason`, `detail`, `version`). Its `config` field is the raw `tools.json`
-  with the keys: read `servers` only. `GET http://127.0.0.1:53000/api/avatar/models` lists `Host` with `"role":
-  "agent"` and `"stage": {"scale": 0.42, "nx": 0.84, "ny": 0.7, "head_y": 0.26}`; the Use page's browser console
+  `servers.hermes.health.ok == true` (`reason`, `detail`, `version`). Its `config` field is `tools.json` with each
+  value that is or may be a key as `__OPENAMIKA_KEEP_SECRET__` (every header, an `env` value named or shaped like a
+  key; the rule is in [docs/TOOLS.md](docs/TOOLS.md); a key in `args` or a URL still shows): read `servers` only.
+  `GET http://127.0.0.1:53000/api/avatar/models` lists `Host` with `"role": "agent"` and
+  `"stage": {"scale": 0.42, "nx": 0.84, "ny": 0.7, "head_y": 0.26}`; the Use page's browser console
   logs `[Live2D] agent avatar Host ready (64 motions)`.
 
 **The paper doll on the Use page** (`ui/use.js` polls `/api/build_f/tools` every 2 s while connected, 10 s
@@ -1183,8 +1326,10 @@ each entry below was checked against the code):
   builds), separate from her parts. Otherwise the hosted version at mekahime.com/amika.
 - **Linux: `cannot create a venv with pip` (`ensurepip` missing) or Python 3.11/3.12 not found** → Ubuntu 24.04:
   `sudo apt install git python3.12 python3.12-venv`; Ubuntu/Debian with 3.11:
-  `sudo apt install git python3.11 python3.11-venv`; Arch (system `python` is 3.13+) or any distro with `uv`:
-  `uv python install 3.11` (§5).
+  `sudo apt install git python3.11 python3.11-venv`; Ubuntu 26.04 (its `python3` is newer, apt has no 3.11 or 3.12):
+  uv from its installer, then `~/.local/bin/uv python install 3.11`; Arch (system `python` is 3.13+) or any distro
+  with `uv`: `uv python install 3.11` (§5). When uv is installed but its 3.11 is not, the setup's message names that
+  uv's path in the command to type.
 - **The console closes before the error can be read** (`Start_OpenAmika.bat` double-clicked) → since 2026-11-09 the
   launcher's window stays open after a failure and names `logs\launcher.log` (§5.5). Otherwise run it from a
   PowerShell window in the folder (`.\Start_OpenAmika.bat`) after stopping any earlier instance: the dashboard names
@@ -1215,6 +1360,11 @@ each entry below was checked against the code):
   files are kept), or download the six files by hand from https://www.modelscope.cn/models/iic/SenseVoiceSmall into
   `speech/models/` and run `python scripts\download_sensevoice.py --verify`.
 - `!! memory model|vision model  … could not be downloaded` → Hugging Face unreachable, or the disk is full: run again.
+  `… could not be downloaded as pinned: …` → the address served other bytes than the pinned ones, or none: the row
+  says what to do (`HF_ENDPOINT` names a mirror that does not serve the pinned files: another one, or huggingface.co;
+  without a mirror, `git pull`). `… cannot be used as pinned: … could not be moved to …openamika-set-aside… …` → the
+  model's folder holds a file or folder its pinned commit does not have, and another program has it open (a running
+  OpenAmika, say): stop that program, or move what the row names out of that folder, and run again.
 - `!! settings.json  settings.json names X as Y, which does not exist: point Y at envs\…` → set it to the environment
   the row names, or delete `settings.json` and run the setup again. `-- settings.json  existing, not changed; it
   names envs\… (see the … row), which is not made yet` → fix that environment's row; settings.json is fine.
@@ -1291,11 +1441,19 @@ each entry below was checked against the code):
   character.json, the .ckpt/.pth weights and references/emotions.json; run scripts/setup_tts.py)` → her voice is
   missing: §5.3. `--character MekaHime_Amika not found` → the voice folder name differs from `tts_character`.
 - `embedder  no answer after 600s — still running, see logs/embedder.log` → usually the first start downloading
-  bge-m3 (`… is not in the Hugging Face cache yet: downloading it once`): wait; `setup_core.py` avoids this.
+  bge-m3 (`[setup] downloading N of the 11 files of BAAI/bge-m3 at its pinned commit 5617a9f61b02 …`; a model chosen
+  in `settings.json` logs `… is not in the Hugging Face cache yet: downloading it once`): wait; `setup_core.py` avoids
+  this. `[embed] BAAI/bge-m3 cannot be loaded at its pinned commit: …` in that log → a pinned file is missing or
+  different and could not be downloaded, or the folder holds a file the commit does not have (`… (model.safetensors):
+  move it out of that folder`): run `setup_core.py`, which downloads, checks and sets aside what it must (into
+  `openamika-set-aside/<commit>/` next to `snapshots/`); offline (`HF_HUB_OFFLINE` or `TRANSFORMERS_OFFLINE`), the
+  start downloads, moves and writes nothing.
 - `speech  exited with code N — see logs/speech.log` (the browser never opens) → SenseVoice files missing or CUDA
   torch broken in `envs/speech`: `powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1 --check`, then
   the setup without `--check`.
-- `vision  exited …` → out of VRAM is the usual cause: `"vision": {"enabled": false}` or a smaller model.
+- `vision  exited …` → out of VRAM is the usual cause: `"vision": {"enabled": false}` or a smaller model. A traceback
+  in `logs/vision.log` that ends in `setup_core.py`'s `pinned_snapshot` (last line `… SetupError: …`) → the same as
+  the embedder's `cannot be loaded at its pinned commit` above, for Qwen3-VL-2B: run `setup_core.py`.
 
 **Her helpers (§8.1)** — the pre-flight rows, the Tools card's tag and detail (also in `logs/brain.log` as
 `[tools] <name>: UNREACHABLE — <detail>`), and what she relays:
@@ -1313,13 +1471,13 @@ each entry below was checked against the code):
   config/tools.json must equal API_SERVER_KEY in the .env of the Hermes home, %LOCALAPPDATA%\hermes\.env by
   default)`.
 - `!! agent hermes|nanomuse  not running, and its start command does not exist: <path> — install it, or fix
-  "autostart" in config/tools.json` → install it (§8.1) or correct the path. `!! agent …  not running at <url> and no
-  autostart configured (Tools page)` → add `autostart` or start it by hand. `-- agent …  not running — will be started
-  (…)` is informational and turns green when it answers.
-- Card `agent unreachable`: ``Hermes: nothing answers at http://127.0.0.1:8642/health (…) — is `hermes gateway`
+  "autostart" in config/tools.json` → install it (§8.1) or correct the path. `!! agent …  not running at
+  <scheme://host:port> and no autostart configured (Tools page)` → add `autostart` or start it by hand. `-- agent …
+  not running — will be started (…)` is informational and turns green when it answers.
+- Card `agent unreachable`: ``Hermes: nothing answers at http://127.0.0.1:8642 (…) — is `hermes gateway`
   running, with an API_SERVER_KEY of 16 or more characters in its .env? …`` → not running, or running without its
   API server (no `[Api_Server] API server listening …` in its `logs\gateway.log`): the key rule above.
-  ``nanoMuse: nothing answers at http://127.0.0.1:8787/api/health (…) — is `nanomuse serve` running?`` → read
+  ``nanoMuse: nothing answers at http://127.0.0.1:8787 (…) — is `nanomuse serve` running?`` → read
   `logs/agent-nanomuse.log` (exit code 98: port 8787 taken; `config.toml is not valid TOML`: backslashes).
 - Card `agent starting…` (`starting <name> (Ns): <command>`) → wait, up to 90 s. Card `start failed`: `could not start
   <name>: FileNotFoundError …`, `<command> exited with code N — see logs/agent-<name>.log`, or `<name> did not come up
@@ -1397,7 +1555,9 @@ envs/brain/bin/python -m pip install -r requirements-dev.txt
 envs/brain/bin/python -B -m pytest tests -k "not live" -p no:cacheprovider -q
 ```
 
-About 680 offline tests: the output contract and both streaming parsers (parity), prompt assembly, memory, the usage
+1,318 offline tests (pytest's own count with `-k "not live"`, 2026-12-12: 1,226 passed and 92 skipped on a Windows
+install without MekaHime's archived corpora; 64 of the skips are tests that only run on Linux): the output contract
+and both streaming parsers (parity), prompt assembly, memory, the usage
 ledger, the control proxies, Fully Local (every role, her surface turn included, on the Ollama transport), the tools
 clerk (with agent autostart and health), the agents bridge against in-process
 fakes of Hermes and nanoMuse (`tests/test_agents_bridge.py`: jobs, approvals, questions, stop, health with
@@ -1407,7 +1567,22 @@ the bridge's own steps), her desktop pet window (`tests/test_pet.py`: its addres
 `pet window` pre-flight line and row, what ships; `tests/test_pet_button.py`, the Use page's **Desktop pet** button:
 who may ask, the hand-over, the Windows events between the gateway and her window with a stand-in process in place
 of the window, the install with pip played, the routes and the dialog socket lifted out of `speech/api.py`, the ids
-and actions that the page, the gateway and `pet.py` share), the IoT safety statement,
+and actions that the page, the gateway and `pet.py` share), who may use the speech gateway (`tests/test_local_guard.py`:
+this PC's names, Tailscale Serve over https and the owner's names only on another port than the gateway's own, the
+page's own origin for sockets and POSTs, no read under `/api/` for another site's page while a page of hers that the
+browser prerenders reads, the entries of `OPENAMIKA_ALLOWED_HOSTS`, the size limit, no page in another site's frame,
+under uvicorn too; the vision feed, the voice settings and `Tailscale_Serve_OpenAmika.bat` with a stand-in `tailscale`;
+`tests/test_avatar_cache.py`: the stage backdrop as an image only), who may use her other services
+(`tests/test_brain_local_only.py`: the brain answers her own programs only, by peer address, `Host`, `Origin` and the
+headers a browser adds, on its routes and on Socket.IO, which is WebSocket only, as every Socket.IO client in the repo
+connects; `tests/test_messengers_http.py`: the messengers service's HTTP API; `tests/test_tts_engine_hosts.py`: the
+voice server's `Host` rule, its callers, `--host 0.0.0.0` and WebSocket only; `tests/test_embed_server.py`,
+`tests/test_vlm_service.py`: the embedder's and the vision service's `Host` rule (and the embedder's `Origin` and JSON
+rule, and `--host 0.0.0.0`), their
+pinned snapshot, what is set aside, an offline start that writes nothing, a ledger that cannot be written), the
+helpers' keys that never reach the Tools page (`tests/test_tools_secrets.py`), her self-hosted fonts and how long a
+browser keeps them (`tests/test_ui_fonts.py`), the diagnose zip and a stopped component's reason without what she
+heard, said or was sent (`tests/test_launch_diagnose_words.py`, with lines made to be slow), the IoT safety statement,
 the wipe and the model switch that are never refused by work that cannot finish (`tests/test_wipe_busy.py`: a turn
 that crashes for real in another process, a restart right after it, a dead turn thread, one short wait, the forced
 wipe with a memory write and a reflection still in flight, Unlock, an orphaned memory job; `tests/test_wipe_proxy_force.py`:
@@ -1416,26 +1591,46 @@ clock (`tests/test_silence_clock.py`: no remark while her voice plays, off / rar
 in the prompt), `launch.py --wipe-memory` / `--diagnose` and the rows that say why (`tests/test_launch_wipe_diagnose.py`), one commit
 per utterance (`tests/test_commit_once.py`),
 the launcher pre-flight (`tests/test_launch_preflight.py`: a fresh checkout, Ollama, a foreign voice server on her
-port, her own running ports, the time-zone database, the helpers' start commands, Hermes's key, the paper doll, the
-shipped `tools.example.json`), `setup_core.py` (`tests/test_setup_core.py`: a re-run after an interrupted first run,
-damaged packages, the ZIP's nested folder and the cd line, the Hugging Face token question, resumable weight
-downloads, Python 3.11 / 3.12 / 3.13), the launcher's ports (`tests/test_launch_ports.py`: a bind not a connect,
-WinError 10013, the excluded ranges, a reserved port moved in `settings.json`, the window that stays open after a
+port, her own running ports, the time-zone database, the helpers' start commands and their addresses by scheme, host
+and port only, Hermes's key, the paper doll, the shipped `tools.example.json`, the vision row for her eyes' snapshot,
+the modules each environment is checked for), `setup_core.py` (`tests/test_setup_core.py`: a re-run after an
+interrupted first run, damaged packages, the ZIP's nested folder and the cd line, the Hugging Face token question,
+resumable weight downloads, the pinned snapshots: a mirror that sends more than the pinned size, an id spelled
+another way, what is set aside and how, through links and folders that cannot be listed; Python 3.11 / 3.12 /
+3.13), the launcher's ports (`tests/test_launch_ports.py`: a bind not a connect, WinError 10013, the excluded ranges, a reserved port moved in `settings.json`, the window that stays open after a
 failure), what her voice reads (`tests/test_tts_text.py`), the OpenRouter balance, catalog check and provider lines
 (`tests/test_openrouter_feedback.py`), `Update_OpenAmika.bat` (`tests/test_update_script.py`: static checks, and a
 throwaway clone from before the script existed, updated with the README's three lines, with and without a file both
 sides changed), the SenseVoice downloader, and `setup_tts.py` against a local stand-in for Hugging Face
 (`tests/test_setup_tts.py`: public, private with and without a token, the CDN and a mirror never seeing the token,
 resume, verify, repair, `--from-dir` (also a copy without the doll), banks.json, the paper doll at its own revision
-and before it is pinned).
+and before it is pinned), `--is-running` and `--stop` on Windows (`tests/test_launch_running.py`), and, on Linux only,
+the four `.sh` scripts with stand-in programs (`tests/test_linux_scripts.py`: the Python each setup finds, a uv that
+its installer put where PATH does not look yet included, `sh` and a link handing over, root refused, the stop and its
+check, the update's refusals, stash and backup) and the launcher's
+process control (`tests/test_launch_linux.py`: `/proc`, its listeners and `logs/instance.json`, the signals, a
+terminal that closes, no browser without a display). On Windows those Linux tests skip.
 Replay tests that need MekaHime's archived corpora skip
-themselves. GitHub Actions runs both the offline Python suite (Python 3.11) and the Playwright browser suite
-(`tests/browser`) on Windows (`windows-latest`) and Ubuntu Linux (`ubuntu-latest`) (`.github/workflows/tests.yml`). The
+themselves, and so do the two that need symbolic links (one each in `test_setup_core.py` and `test_avatar_cache.py`)
+on a Windows account without that right (no Developer Mode, not elevated; the GitHub runner has it), where a third
+takes a Windows junction instead. GitHub Actions runs the same command with Python 3.11 (and `-rs --durations=15`, so
+that its log names each skipped test with its reason and the slowest ones), and the browser checks below
+in a job of their own, on Windows (`windows-latest`) and Ubuntu Linux (`ubuntu-latest`) (`.github/workflows/tests.yml`;
+on Ubuntu it also runs shellcheck at error level on the `.sh` files). `.github/workflows/linux-check.yml` (every
+Monday, after a push to main that changes what it installs or starts, by hand, and on a push to a `ci/linux-*` branch
+through `linux-check-ci.yml`, with `voice: full` for a branch whose name ends in `-voice`) installs and runs the whole
+of her in fresh ubuntu:24.04, ubuntu:26.04 and archlinux:latest containers, without a GPU or a compiler (§5.6), says
+in its summary what it could not test, and uploads only what `probe.py outgoing` lets through (nothing of hers). The
 tests resolve their temp folders, so an 8.3 short `TEMP` (a long Windows user name) is fine. On an install in use the
 suite passes too: the tests that guard what ships (the neutral identity in `config/build_f.json`, the OpenRouter
 preset in `config/llm_roles.json`, her persona copies) read git's index (`tests/_shipped.py`,
 `tests/test_shipped_copies.py`), not the working-tree files that onboarding and the Setup page change. A failure
 there is never a reason to touch the person's files.
+
+The browser checks (`tests/browser`, Node.js 24 and Playwright's Chromium: `pnpm --dir tests/browser test`, set up as
+`tests/browser/README.md` says) render the real pages with every API a fixture: the Use page in page and pet mode
+(`use-page.test.cjs`), and the Setup page's voice map Reset and Save, which say they are done only when the gateway
+did it and show its refusal in its own words (`setup-page.test.cjs`).
 
 ## 11. Changing her safely
 

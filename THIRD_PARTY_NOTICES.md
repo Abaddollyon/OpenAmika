@@ -11,6 +11,8 @@ keep their own licenses.
 | PixiJS 6.5.8 (legacy build) | `ui/vendor/pixi-legacy.min.js` | MIT, (c) 2013-2018 Mathew Groves, Chad Engler |
 | pixi-live2d-display 0.4.0 (Cubism 4 build) | `ui/vendor/cubism4.min.js` | MIT, (c) 2020 guansss |
 | Live2D Cubism Core for Web | `ui/vendor/live2dcubismcore.min.js` | **Live2D Proprietary Software License Agreement** (the file is marked "Redistributable Code"), (c) Live2D Inc. Not MIT. |
+| Fonts Fraunces, Rajdhani and Plus Jakarta Sans (the WOFF2 files Google Fonts serves) | `ui/fonts/fraunces/`, `ui/fonts/rajdhani/`, `ui/fonts/plus-jakarta-sans/` | SIL Open Font License 1.1, (c) 2020 The Fraunces Project Authors, (c) 2014 Indian Type Foundry, (c) 2020 The Plus Jakarta Sans Project Authors; the license is `OFL.txt` in each folder |
+| Font Noto Serif JP (the Google Fonts files that hold the pages' Japanese labels) | `ui/fonts/noto-serif-jp/` | SIL Open Font License 1.1, (c) 2017-2024 Adobe; `ui/fonts/noto-serif-jp/OFL.txt` |
 
 The Live2D Cubism Core terms: https://www.live2d.com/eula/live2d-proprietary-software-license-agreement_en.html.
 If you publish your own app or content built with the Cubism SDK, read Live2D's SDK release license
@@ -27,7 +29,6 @@ If you publish your own app or content built with the Cubism SDK, read Live2D's 
 | Qwen/Qwen3-VL-2B-Instruct, Qwen3-VL-4B-Instruct (optional vision) | `vision/vlm_service.py`, Hugging Face cache | Apache-2.0 |
 | Qwen/Qwen2.5-VL-3B-Instruct (optional vision) | same | Qwen Research License (non-commercial); check the model card |
 | HuggingFaceTB/SmolVLM2 (optional vision) | same | Apache-2.0 |
-| Google Fonts: Fraunces, Noto Serif JP, Rajdhani | loaded by `ui/openamika.css` from fonts.googleapis.com | SIL Open Font License 1.1 |
 | Any LLM you pick (OpenRouter, Alibaba Model Studio, Ollama) | at run time | the provider's / model's own terms |
 
 Model licenses can change; the model card on Hugging Face (or ModelScope) is authoritative.
