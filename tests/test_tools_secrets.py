@@ -129,10 +129,13 @@ def test_the_page_gets_the_names_but_no_secret_value(page):
 
 
 def test_saving_the_page_unchanged_keeps_every_key(page):
+    f_tools.CONFIG_PATH.chmod(0o644)                         # as a umask leaves it
     shown = page.get().get_json()["config"]
     response = page.save(shown)
     assert response.status_code == 200
     assert page.disk() == SAVED
+    if f_tools.os.name != "nt":                              # the helpers' keys: only her user may read them
+        assert f_tools.CONFIG_PATH.stat().st_mode & 0o777 == 0o600
     body = response.get_data(as_text=True)                  # the answer to a save is masked the same way
     assert not [secret for secret in SECRETS if secret in body] and KEEP in body
     # the page's usual edits (a switch, a policy, a note) leave the keys alone too

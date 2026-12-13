@@ -12,7 +12,8 @@
 [![GitHub](https://img.shields.io/badge/GitHub-zeekk0%2FOpenAmika-181717?logo=github)](https://github.com/zeekk0/OpenAmika)
 [![Release](https://img.shields.io/github/v/release/zeekk0/OpenAmika?logo=github&color=d8b4e2)](https://github.com/zeekk0/OpenAmika/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-43b581)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%20(Linux%20untested)-0078D6?logo=windows&logoColor=white)](#what-you-need)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-0078D6)](#what-you-need)
+[![linux-check](https://github.com/zeekk0/OpenAmika/actions/workflows/linux-check.yml/badge.svg?branch=main)](https://github.com/zeekk0/OpenAmika/actions/workflows/linux-check.yml)
 [![Python 3.11 | 3.12](https://img.shields.io/badge/python-3.11%20%7C%203.12-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/release/python-3119/)
 
 [![Hugging Face](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-MekaHime%2FMekaHime__Amika-ffcc4d)](https://huggingface.co/MekaHime/MekaHime_Amika)
@@ -26,8 +27,8 @@
 
 ## Install her: 7 steps
 
-**Before you start:** Windows 10 or 11, an NVIDIA graphics card (RTX 20-series or newer, 8 GB of video memory) and
-about 40 GB of free disk?
+**Before you start:** Windows 10 or 11 (on Linux? Jump to [Linux (Ubuntu and Arch)](#linux-ubuntu-and-arch)), an NVIDIA
+graphics card (RTX 20-series or newer, 8 GB of video memory) and about 40 GB of free disk?
 
 - **Yes** → STEP 1.
 - **No** → talk to her in your browser instead: [mekahime.com/amika](https://www.mekahime.com/amika).
@@ -150,20 +151,68 @@ her speak), press the power button, and talk.
 *STEP 1 to STEP 6 follow the step-by-step guide that **metro01** wrote for the MekaHime Discord's help desk.
 Thank you, metro01!*
 
+## Linux (Ubuntu and Arch)
+
+**Before you start:** x86_64 Linux (glibc 2.28+), an NVIDIA graphics card (RTX 20-series or newer, 8 GB+ VRAM) with a
+recent proprietary driver (`nvidia-smi` works; OpenAmika installs CUDA 12.8 PyTorch builds, or pass `--cpu` to both
+setups without an NVIDIA card), and about 40 GB of free disk.
+
+[linux-check](.github/workflows/linux-check.yml) installs and runs her on a fresh Ubuntu 24.04, a fresh Ubuntu 26.04
+and a fresh Arch Linux, each in a container on GitHub's machines, which have no GPU: both setups with `--cpu`, a start,
+her brain, ears, memory and messengers answering, her pages, a stop, a closed terminal and an update. It runs every
+week and after each change to her setup; the linux-check badge at the top shows its last run. Her voice server is
+installed there without her voice (a person accepts its license), and her CUDA builds have not been tested on Linux
+yet.
+
+> **Windows-only: desktop pet mode (`pet.py`, it uses Edge WebView2), `Tailscale_Serve_OpenAmika.bat` and the smart
+> home's `IoT\Setup_IoT_admin.bat`.** On Linux, use her browser page at **http://localhost:53000**; for your phone,
+> run `tailscale serve --bg --https=8447 http://127.0.0.1:53000` yourself (what the .bat does).
+
+**1. Install Git and Python 3.11** (3.12 works too; 3.13+ does not, because her voice server pins `numpy 1.26.4`):
+
+- **Ubuntu 24.04**: `sudo apt install git python3.12 python3.12-venv` (Ubuntu/Debian with 3.11: `sudo apt install git python3.11 python3.11-venv`), or install Python 3.11 on any distro with [`uv`](https://docs.astral.sh/uv/): `uv python install 3.11`.
+- **Ubuntu 26.04**: its own `python3` is newer than 3.12 and apt has no `python3.11` or `python3.12`, so install Python 3.11 with [`uv`](https://docs.astral.sh/uv/), from uv's own installer: `sudo apt install git curl`, then `curl -LsSf https://astral.sh/uv/install.sh | sh` (it puts `uv` in `~/.local/bin`), then `~/.local/bin/uv python install 3.11`. The setup finds it there, also in the terminal that ran the installer, which has no `uv` on its PATH until you open a new one.
+- **Arch Linux**: Arch's system `python` is 3.13+, so install Python 3.11 with `uv`: `sudo pacman -S git uv` then `uv python install 3.11`.
+
+**2. Clone and run both setups:**
+
+```bash
+git clone https://github.com/zeekk0/OpenAmika.git
+cd OpenAmika
+./scripts/setup_linux.sh                     # add --cpu without an NVIDIA GPU
+envs/brain/bin/python scripts/setup_tts.py   # her voice, Live2D model and paper doll (type yes for her license; add --cpu without an NVIDIA GPU)
+```
+
+`scripts/setup_linux.sh` finds Python 3.11 or 3.12 (including `uv`-installed builds, also from a `uv` in `~/.local/bin`
+that is not on your PATH yet) and runs `scripts/setup_core.py`.
+It asks for the same optional Hugging Face Read token (Enter to skip) and prints the same `OK` summary; together, both
+setups download about 16 GB (~11 GB core + ~5.5 GB voice and models).
+
+**3. Start, stop and check:**
+
+```bash
+./start_openamika.sh                         # starts her; opens http://localhost:53000 (then STEP 7 for your OpenRouter key)
+./stop_openamika.sh                          # stops this folder's running instance
+envs/brain/bin/python launch.py --check      # checks everything without starting
+```
+
+To update her later: [Updating her](#updating-her-keeps-her-memory).
+
 ## Updating her (keeps her memory)
 
 Her memory is in `memory_f` and `brain\memories`. Back them up before anything.
 
 **I used git clone**
 
-1. **STEP 1 — Stop her.** Double-click `Stop_OpenAmika.bat`.
-2. **STEP 2 — Double-click `Update_OpenAmika.bat`** in her folder. It saves her memory and your settings to
-   `backups\update-<date>.zip`, downloads the update and installs what changed. Type `yes` if her license is asked.
+1. **STEP 1 — Stop her.** Double-click `Stop_OpenAmika.bat` (Linux: `./stop_openamika.sh`).
+2. **STEP 2 — Double-click `Update_OpenAmika.bat`** in her folder (Linux: `./update_openamika.sh`). It saves her
+   memory and your settings to `backups\update-<date>.zip`, downloads the update and installs what changed. Type `yes`
+   if her license is asked.
 
-You see: `Updated. Start her: double-click Start_OpenAmika.bat`.
+You see: `Updated. Start her: double-click Start_OpenAmika.bat` (Linux: `Updated. Start her with ./start_openamika.sh`).
 
-- If you see `She is running` → STEP 1 first.
-- If it lists files "with your own changes" → your version is kept. Her memory is safe.
+- If you see `She is running` (Linux: `OpenAmika is running from this folder`) → STEP 1 first.
+- If it lists files "with your own changes" (Linux: `The update changed these files too. Keeping your versions:`) → your version is kept. Her memory is safe.
 
 **No `Update_OpenAmika.bat` in her folder?** You installed her before v1.1.0 (9 November 2026). Do STEP 2 this
 way, one time. Open her folder, right-click an empty spot → **Open in Terminal** (Windows 10: click the folder's
@@ -214,8 +263,8 @@ in your city. She runs on your own PC, with OpenRouter or fully local with Ollam
 
 ## What you need
 
-- Windows 10 or 11 and an NVIDIA graphics card, RTX 20-series or newer, with a recent driver. Video memory (VRAM)
-  is what counts, not your PC's RAM:
+- Windows 10 or 11, or Linux (Ubuntu / Arch), and an NVIDIA graphics card, RTX 20-series or newer, with a recent driver
+  (CUDA 12.8). Video memory (VRAM) is what counts, not your PC's RAM:
 
   | how she runs | her own parts | her language model | for example |
   |---|---|---|---|
@@ -224,7 +273,7 @@ in your city. She runs on your own PC, with OpenRouter or fully local with Ollam
   | **Fully Local** (Ollama) | 5.5 GB (about 10 GB with her eyes) | the rest: about 19 GB more for a 27B model | one 32 GB card (RTX 5090), or Ollama on a second PC |
 
 - Python 3.11 (3.12 works too; 3.13 and newer do not, because her voice server needs numpy 1.26.4, which has no
-  wheels for them) and Git: STEP 1.
+  wheels for them) and Git: STEP 1 on Windows, or [Linux (Ubuntu and Arch)](#linux-ubuntu-and-arch).
 - About 40 GB of free disk: a full setup takes about 37 GB (about 28 GB without her camera eyes), and
   `pip cache purge` gives back about 6 GB of it afterwards. It downloads about 16 GB and takes 30 to 60 minutes.
 - An [OpenRouter](https://openrouter.ai) key with a few dollars of credit for her language model, or
@@ -290,11 +339,13 @@ rule it out, that model's replies fail until you pick another model on Setup →
 To start her memory over later: Setup page → Danger zone → **Wipe memory**. She forgets every conversation and fact,
 and a backup stays in `memory_f\backups\`. If she is still talking, it waits a few seconds, then offers **Force
 wipe** (she stops what she is doing). From a script: `envs\brain\Scripts\python.exe launch.py --wipe-memory`
-(`--force` to stop her first; it also works while she is not running).
+(Linux: `envs/brain/bin/python launch.py --wipe-memory`; `--force` to stop her first; it also works while she is not
+running).
 
 ## Talk to her
 
-Double-click `Start_OpenAmika.bat` in the OpenAmika folder (in PowerShell: `.\Start_OpenAmika.bat`). One console
+Double-click `Start_OpenAmika.bat` in the OpenAmika folder (in PowerShell: `.\Start_OpenAmika.bat`; on Linux:
+`./start_openamika.sh`). One console
 starts all of her, and your browser opens **http://localhost:53000** when she is ready (if Windows reserved that
 port, she moves to the next free one and her console shows the address): about a minute, a few more the very first
 time. On your first visit she introduces herself and asks your name, your city and, if `brain\.env` has none yet,
@@ -303,8 +354,9 @@ speak. When you go quiet she may say something, counted from the moment her voic
 "When you go quiet" sets it to Normal, Rare or Off.
 
 The light at the top right of every page is her health: green means everything works; click it to see what is not.
-Double-click `Stop_OpenAmika.bat` (or press Ctrl+C in her console) to stop her. To check everything without starting
-anything, run `envs\brain\Scripts\python.exe launch.py --check`: it ends with `result: ready`, or names what to fix.
+Double-click `Stop_OpenAmika.bat` (Linux: `./stop_openamika.sh`, or press Ctrl+C in her console) to stop her. To check
+everything without starting anything, run `envs\brain\Scripts\python.exe launch.py --check` (Linux:
+`envs/brain/bin/python launch.py --check`): it ends with `result: ready`, or names what to fix.
 
 To update her: [Updating her](#updating-her-keeps-her-memory).
 
@@ -313,15 +365,15 @@ To update her: [Updating her](#updating-her-keeps-her-memory).
 | what you see | what to do |
 |---|---|
 | `The argument 'scripts\setup_windows.ps1' to the -File parameter does not exist` | Your window is not in her folder: `cd C:\OpenAmika` (a ZIP: the inner `OpenAmika-main` folder), then the line again. |
-| `Python 3.11 was not found` | Install Python 3.11 (tick "Add python.exe to PATH"; 3.12 works too), open a new PowerShell window and run the setup again. |
+| `Python 3.11 was not found` | Windows: install Python 3.11 (tick "Add python.exe to PATH"; 3.12 works too), open a new PowerShell window and run the setup again. Ubuntu 24.04: `sudo apt install git python3.12 python3.12-venv`; Ubuntu/Debian with 3.11: `sudo apt install git python3.11 python3.11-venv`; Arch (or any distro with `uv`): `uv python install 3.11`. |
 | The downloads crawl (about 50 KB/s) | Hugging Face throttles downloads without a token. Ctrl+C, run the setup again, paste a free Read token from [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens) when it asks: it continues where it stopped. |
-| `!! voice MekaHime_Amika  not downloaded: her license was not accepted` | Run `envs\brain\Scripts\python.exe scripts\setup_tts.py` again and type `yes`. |
-| `!! voice MekaHime_Amika  Hugging Face refused the download (HTTP 401)` | Her files are not public yet, or your `HF_TOKEN` is wrong. Set a read token from [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens) in the same window (`$env:HF_TOKEN = "hf_..."`) and run the command again. |
-| `download failed after 4 tries` or `Check the internet connection` | Run the same command again: it continues where it stopped. If huggingface.co cannot be reached from your network, set `$env:HF_ENDPOINT` to a Hugging Face mirror first; every file is still checked against the SHA-256 OpenAmika pins for it (a model you choose yourself in `settings.json` is the exception: it is not pinned). |
-| `does not see the GPU (CUDA)` | Update your NVIDIA driver and run the setup again. Without an NVIDIA card: `powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1 --cpu`. |
+| `!! voice MekaHime_Amika  not downloaded: her license was not accepted` | Run `envs\brain\Scripts\python.exe scripts\setup_tts.py` (Linux: `envs/brain/bin/python scripts/setup_tts.py`) again and type `yes`. |
+| `!! voice MekaHime_Amika  Hugging Face refused the download (HTTP 401)` | Her files are not public yet, or your `HF_TOKEN` is wrong. Set a read token from [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens) in the same window (`$env:HF_TOKEN = "hf_..."`; Linux: `export HF_TOKEN="hf_..."`) and run the command again. |
+| `download failed after 4 tries` or `Check the internet connection` | Run the same command again: it continues where it stopped. If huggingface.co cannot be reached from your network, set `$env:HF_ENDPOINT` (Linux: `export HF_ENDPOINT=...`) to a Hugging Face mirror first; every file is still checked against the SHA-256 OpenAmika pins for it (a model you choose yourself in `settings.json` is the exception: it is not pinned). |
+| `does not see the GPU (CUDA)` | Update your NVIDIA driver (CUDA 12.8) and run the setup again. Without an NVIDIA card: `powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1 --cpu` (Linux: `./scripts/setup_linux.sh --cpu`). |
 | `The filename or extension is too long` | The folder's path is too long for Windows: move OpenAmika to a short folder such as `C:\OpenAmika` and run the setup there. |
-| `settings.json not found` | Run `powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1` first. |
-| `No Live2D model yet` on the stage, or `!! Live2D model` / `!! her voice` in `launch.py --check` | Run `envs\brain\Scripts\python.exe scripts\setup_tts.py`. |
+| `settings.json not found` | Run `powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1` (Linux: `./scripts/setup_linux.sh`) first. |
+| `No Live2D model yet` on the stage, or `!! Live2D model` / `!! her voice` in `launch.py --check` | Run `envs\brain\Scripts\python.exe scripts\setup_tts.py` (Linux: `envs/brain/bin/python scripts/setup_tts.py`). |
 | `no OpenRouter key yet` (`launch.py --check`, the setup summary) | Paste your key in the first-run window, or on Setup → Brain. |
 | Her console says `moved to … in settings.json`, or `[Errno 13] … 53000` | Windows reserved that port (Hyper-V, WSL2, Docker Desktop). She moves to the next free port by herself: open the address at the top of her console. |
 | `!! TTS (voice)  port 8002 answers but has no voice MekaHime_Amika` | Another voice server uses her port (OpenSakura's uses 8002 too). Stop it, or give her another port: change `8002` in `tts_url` and in `services.tts` (`--port`, `health`) in `settings.json`. |
@@ -335,9 +387,10 @@ To update her: [Updating her](#updating-her-keeps-her-memory).
 | `Amika is busy` when you wipe her memory or reset everything | It waits a few seconds for her to finish; if she is still busy, press **Force wipe (she stops what she is doing)**. The backup is kept either way. |
 | `Model selection is busy` on the Setup page | Press **Unlock** next to the message: she stops what she is doing, and the switch goes through. |
 | The console's brain row (or the Setup page's `brain start`) is red | The row says why: the port is taken, the environment is broken, the model does not fit, or the key is missing. |
-| A helper's card on the Tools page is red, or she says she cannot reach Hermes or nanoMuse | Run `envs\brain\Scripts\python.exe launch.py --check` and look at its `agent` and `hermes key` lines; every message and its fix is in [docs/TOOLS.md](docs/TOOLS.md#when-it-does-not-work). |
+| A helper's card on the Tools page is red, or she says she cannot reach Hermes or nanoMuse | Run `envs\brain\Scripts\python.exe launch.py --check` (Linux: `envs/brain/bin/python launch.py --check`) and look at its `agent` and `hermes key` lines; every message and its fix is in [docs/TOOLS.md](docs/TOOLS.md#when-it-does-not-work). |
 
-Every part writes a log in `logs\`. For anything else, run `envs\brain\Scripts\python.exe launch.py --diagnose`: it
+Every part writes a log in `logs\`. For anything else, run `envs\brain\Scripts\python.exe launch.py --diagnose` (Linux:
+`envs/brain/bin/python launch.py --diagnose`): it
 writes one zip in `logs\` (the startup checks, the end of each log, your settings without keys, versions, free disk and
 GPU memory). Attach it when you ask on [Discord](https://discord.gg/mekahime) or open an
 [issue](https://github.com/zeekk0/OpenAmika/issues). The zip leaves out what she heard, what she said and what people
@@ -371,13 +424,14 @@ send it privately. Using an AI coding agent? Point it at [README_IF_YOU_ARE_AI_A
   there, her helpers cannot be set up, tested or started (do that on this PC); everything else her pages offer can be
   done from it, including accepting the smart-home safety statement and approving a helper's request, either of
   which can start a helper already set up on this PC.
-- **Desktop pet**: she stands on your desktop by herself, always on top of your other windows. Press **Desktop pet**
-  on the Use page ([below](#desktop-pet-mode)).
+- **Desktop pet** (Windows only): she stands on your desktop by herself, always on top of your other windows. Press
+  **Desktop pet** on the Use page ([below](#desktop-pet-mode)).
 
 ## Desktop pet mode
 
 She can also stand on your desktop by herself: a see-through window with only her in it, on top of your other
-programs, with her voice, lip-sync and expressions as on the Use page. Windows only.
+programs, with her voice, lip-sync and expressions as on the Use page. Windows only (uses Microsoft Edge WebView2;
+on Linux, use her browser page at http://localhost:53000).
 
 **From the Use page (the easy way):** open the expand menu at the top-right of her stage and choose **Desktop pet**.
 

@@ -15,7 +15,8 @@ Amikaは、声とテキストでリアルタイムにおしゃべりしてくれ
 [![GitHub](https://img.shields.io/badge/GitHub-zeekk0%2FOpenAmika-181717?logo=github)](https://github.com/zeekk0/OpenAmika)
 [![Release](https://img.shields.io/github/v/release/zeekk0/OpenAmika?logo=github&color=d8b4e2)](https://github.com/zeekk0/OpenAmika/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-43b581)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%20(Linux%20untested)-0078D6?logo=windows&logoColor=white)](#必要なもの)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-0078D6)](README.md#linux-ubuntu-and-arch)
+[![linux-check](https://github.com/zeekk0/OpenAmika/actions/workflows/linux-check.yml/badge.svg?branch=main)](https://github.com/zeekk0/OpenAmika/actions/workflows/linux-check.yml)
 [![Python 3.11 | 3.12](https://img.shields.io/badge/python-3.11%20%7C%203.12-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/release/python-3119/)
 
 [![Hugging Face](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-MekaHime%2FMekaHime__Amika-ffcc4d)](https://huggingface.co/MekaHime/MekaHime_Amika)

@@ -5,6 +5,7 @@ import contextlib
 import http.server
 import importlib.util
 import json
+import os
 import shutil
 import socket
 import subprocess
@@ -45,6 +46,7 @@ def fresh(tmp_path, monkeypatch):
     monkeypatch.delenv("HERMES_HOME", raising=False)                    # never this machine's own Hermes home
     monkeypatch.delenv("API_SERVER_KEY", raising=False)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "LocalAppData"))
+    monkeypatch.setenv("HOME", str(tmp_path / "Home"))
     return tmp_path
 
 
@@ -92,8 +94,12 @@ def test_nothing_installed_is_named_with_its_fix_and_never_crashes(fresh):
     emb, vis = cfg["embedder"], {**cfg["vision"], "enabled": True}
     report = launch.preflight(cfg, emb, vis, None, None, services, agents, [], deep=True, held_iot=held)
     got = checks(report)
-    assert got["brain python"][0] == "err" and "setup_windows.ps1" in got["brain python"][1]
-    assert got["TTS (voice)"] == ("err", "her voice server is not installed — run python " + str(Path("scripts/setup_tts.py")))
+    # the setup as the person runs it on this system: the wrapper that finds Python 3.11 (README, "Install her")
+    setup = ("run powershell -ExecutionPolicy Bypass -File scripts\\setup_windows.ps1 " if os.name == "nt" else
+             "run ./scripts/setup_linux.sh " if sys.platform == "linux" else "run python3 scripts/setup_core.py ")
+    python = "python" if os.name == "nt" else "python3"
+    assert got["brain python"][0] == "err" and setup in got["brain python"][1]
+    assert got["TTS (voice)"] == ("err", f"her voice server is not installed — run {python} " + str(Path("scripts/setup_tts.py")))
     assert got["her voice"][0] == "err" and "type yes to accept her license" in got["her voice"][1]
     assert got["Live2D model"][0] == "err" and "setup_tts.py" in got["Live2D model"][1]
     assert "embedder check" not in got and "vision check" not in got     # their python rows already say it
@@ -241,15 +247,17 @@ def test_a_voice_server_without_her_voice_on_her_port_is_a_problem(fresh):
 def test_ports_held_by_this_openamika_are_fine_and_others_are_named(fresh, monkeypatch):
     cfg = example_cfg(fresh)
     monkeypatch.setattr(launch, "listeners", lambda: {cfg["brain_port"]: 101, cfg["chat_port"]: 202, 5215: 303})
+    script = str(launch.ROOT / "brain" / "webui.py")
     procs = [{"pid": 101, "ppid": 1, "name": "python.exe", "exe": "python.exe",
-              "cmd": f'python.exe -u "{launch.ROOT / "brain" / "webui.py"}"'},              # this folder's brain
+              "cmd": f'python.exe -u "{script}"', "argv": ["python.exe", "-u", script]},    # this folder's brain
              {"pid": 202, "ppid": 1, "name": "python.exe", "exe": "python.exe",
               "cmd": "python.exe -u D:\\Other\\OpenAmika\\speech\\api.py"},                 # another checkout
              {"pid": 303, "ppid": 1, "name": "python.exe", "exe": "", "cmd": ""}]         # an administrator window
     got = checks(launch.preflight(cfg, None, None, None, None, [], [], procs))
     assert got["brain port"] == ("ok", f"{cfg['brain_port']} held by this OpenAmika (running)")
     assert got["web/speech port"][0] == "err" and "in use by pid 202" in got["web/speech port"][1]
-    assert got["messengers port"][0] == "err" and "administrator" in got["messengers port"][1]
+    reason = "administrator" if os.name == "nt" else "in use by pid 303"
+    assert got["messengers port"][0] == "err" and reason in got["messengers port"][1]
 
 
 def test_the_messengers_port_comes_from_settings(fresh):
@@ -434,6 +442,27 @@ def test_the_shipped_tools_example_starts_the_helpers_from_their_documented_home
     rows = launch.hermes_checks(example["mcpServers"]["hermes"], agents["hermes"])
     assert rows[0][0] == "warn" and "not set yet" in rows[0][2]
     assert launch.agents_switched_on(example) and not launch.agents_switched_on({**example, "enabled": False})
+
+
+def test_resolve_keeps_windows_absolute_paths_untouched():
+    assert launch.resolve(r"C:\OpenAmika\envs\brain\python.exe") == Path(r"C:\OpenAmika\envs\brain\python.exe")
+    assert launch.resolve("C:/OpenAmika/Nanomuse/data") == Path("C:/OpenAmika/Nanomuse/data")
+    assert launch.resolve(r"\\server\share\OpenAmika") == Path(r"\\server\share\OpenAmika")
+    expected_rel = "envs/brain/Scripts/python.exe" if os.name != "nt" else r"envs\brain\Scripts\python.exe"
+    assert launch.resolve(r"envs\brain\Scripts\python.exe") == launch.ROOT / expected_rel
+
+
+def test_the_setup_the_launcher_names_is_the_entry_point_of_each_system():
+    """A missing environment, a broken one and a missing settings.json send the person to the core setup: on Linux to
+    the wrapper that finds Python 3.11 (Arch's python3 is newer than the setup accepts), as the README does."""
+    assert launch.setup_core_command("nt", "win32") == "powershell -ExecutionPolicy Bypass -File scripts\\setup_windows.ps1"
+    assert launch.setup_core_command("posix", "linux") == "./scripts/setup_linux.sh"
+    assert launch.setup_core_command("posix", "darwin") == "python3 scripts/setup_core.py"
+    assert launch.SETUP_CORE == launch.setup_core_command()
+    for script in ("setup_windows.ps1", "setup_linux.sh", "setup_core.py"):
+        assert (ROOT / "scripts" / script).is_file(), script
+    readme = (ROOT / "README.md").read_text("utf-8")
+    assert launch.setup_core_command("nt", "win32") in readme and launch.setup_core_command("posix", "linux") in readme
 
 
 def imported_modules(*paths):

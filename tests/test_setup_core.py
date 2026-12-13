@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -99,6 +100,74 @@ def test_the_voice_server_path_is_the_one_settings_example_json_has_on_windows(c
         assert tts["command"][1:] == example["command"][1:]
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="POSIX venv symlinks")
+def test_settings_keep_venv_paths_when_python_is_a_symlink(checkout, tmp_path_factory):
+    base = tmp_path_factory.mktemp("base") / "python"
+    base.touch()
+    paths = ["envs/brain/bin/python", "envs/speech/bin/python", "envs/embed/bin/python",
+             "envs/vision/bin/python", "vendor/tts-engine/.venv/bin/python"]
+    for path in paths:
+        vpy = checkout / path
+        vpy.parent.mkdir(parents=True)
+        vpy.symlink_to(base)
+    cfg = core.settings_from_example("cpu", vision_on=True)
+    assert [cfg["brain_python"], cfg["speech_python"], cfg["embedder"]["python"],
+            cfg["vision"]["python"], cfg["services"]["tts"]["command"][0]] == paths
+    assert core.rel(base) == str(base)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="POSIX venv symlinks")
+def test_settings_report_an_incomplete_venv_for_a_dangling_python_link(checkout):
+    vpy = checkout / "envs/brain/bin/python"
+    vpy.parent.mkdir(parents=True)
+    vpy.symlink_to(checkout.parent / "removed-python")
+    (checkout / "settings.json").write_text(json.dumps({"brain_python": "envs/brain/bin/python"}), encoding="utf-8")
+    core.ensure_settings("cpu", False, ns(check=True))
+    mark, detail = rows()["settings.json"]
+    assert mark == "--"
+    assert "see the brain row" in detail
+
+
+def waits_for_its_row(checkout, brain_python):
+    """settings.json names brain_python so, and the brain's environment is not made yet: is that left to the brain's
+    own row (a re-run never fails here for what it is still making), as for the path the setup writes?"""
+    (checkout / "settings.json").write_text(json.dumps({"brain_python": str(brain_python)}), "utf-8")
+    core.ROWS.clear()
+    core.ensure_settings("cpu", False, ns())
+    mark, detail = rows()["settings.json"]
+    return mark == "--" and "see the brain row" in detail and "not made yet" in detail
+
+
+def test_a_path_written_by_hand_through_a_junction_is_still_under_envs(checkout, tmp_path_factory):
+    """Windows: an absolute path written through a junction to her folder names the same envs\\ (the path is
+    resolved, as before Linux support came); the environment's own row says it is not made yet."""
+    if not core.IS_WIN:
+        pytest.skip("a Windows junction")
+    import _winapi
+    junction = tmp_path_factory.mktemp("links") / "her folder"
+    _winapi.CreateJunction(str(checkout), str(junction))
+    try:
+        assert waits_for_its_row(checkout, junction / "envs" / "brain" / "Scripts" / "python.exe")
+    finally:
+        os.rmdir(junction)                                  # the junction only, never what it points at
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="POSIX venv symlinks")
+def test_a_path_written_by_hand_through_a_link_is_still_under_envs(checkout, tmp_path_factory):
+    """Linux: a link to her folder, and an envs/ that is a link to another disk. Only the folders are resolved (a
+    venv's bin/python is itself a link out of envs/), so each way of writing the path names the same envs/."""
+    link = tmp_path_factory.mktemp("links") / "her folder"
+    link.symlink_to(checkout, target_is_directory=True)
+    assert waits_for_its_row(checkout, link / "envs" / "brain" / "bin" / "python")
+    disk = tmp_path_factory.mktemp("disk") / "envs"
+    disk.mkdir()
+    (checkout / "envs").symlink_to(disk, target_is_directory=True)
+    assert waits_for_its_row(checkout, "envs/brain/bin/python")
+    assert waits_for_its_row(checkout, disk / "brain" / "bin" / "python")
+    with pytest.raises(core.SetupError, match="as brain_python, which does not exist"):
+        waits_for_its_row(checkout, tmp_path_factory.mktemp("elsewhere") / "bin" / "python")
+
+
 def test_a_conda_environment_from_the_old_readme_is_used_as_it_is(checkout):
     if not core.IS_WIN:
         pytest.skip("conda -p layout is a Windows path")
@@ -172,7 +241,8 @@ def test_a_rerun_after_an_interrupted_first_run_ends_with_ok_settings(checkout, 
     assert got["settings.json"][0] == "OK" and not any(mark == "!!" for mark, _ in got.values())
     assert got["vision model"] == ("OK", "Qwen/Qwen3-VL-2B-Instruct")
     assert list(got)[-2:] == ["settings.json", "brain/.env"]                 # written after the environments
-    assert (".\\Start_OpenAmika.bat" if core.IS_WIN else "launch.py") in out.getvalue()      # PowerShell needs the .\
+    starter = ".\\Start_OpenAmika.bat" if core.IS_WIN else "./start_openamika.sh" if core.IS_LINUX else "launch.py"
+    assert starter in out.getvalue()
 
 
 def test_models_named_in_settings_json_are_the_ones_fetched(checkout):
@@ -196,12 +266,22 @@ def test_a_damaged_package_is_installed_again_but_never_torch_or_a_too_long_path
     assert core.damaged_dists({"bad": {"funasr": "ModuleNotFoundError"}, "broken": {}}) == []
 
 
-def test_brain_env_file_is_copied_and_a_missing_key_is_informational(checkout):
+def test_brain_env_file_is_copied_and_a_missing_key_is_informational(checkout, monkeypatch):
     args = core.argparse.Namespace(check=False)
     core.ensure_env_file(args)
     assert (checkout / "brain" / ".env").read_text("utf-8") == (checkout / ".env.example").read_text("utf-8")
+    if not core.IS_WIN:                                     # her keys go there: only her user may read it
+        assert (checkout / "brain" / ".env").stat().st_mode & 0o777 == 0o600
     mark, detail = rows()["brain/.env"]
     assert mark == "--" and "no OpenRouter key yet" in detail and "wizard" in detail
+    # the file it names is written as each system writes a path: linux-check's setup said brain\.env on Linux
+    this_system = core.IS_WIN
+    for windows, written in ((True, "brain\\.env"), (False, "brain/.env")):
+        monkeypatch.setattr(core, "IS_WIN", windows)          # the file exists now: nothing is created or chmod-ed
+        core.ROWS.clear()
+        core.ensure_env_file(args)
+        assert f"after OPENROUTER_API_KEY= in {written});" in rows()["brain/.env"][1]
+    monkeypatch.setattr(core, "IS_WIN", this_system)
     (checkout / "brain" / ".env").write_text("OPENROUTER_API_KEY=placeholder-for-the-test-1234\n", "utf-8")
     core.ROWS.clear()
     core.ensure_env_file(args)
@@ -231,7 +311,8 @@ def test_check_on_an_empty_checkout_lists_everything_and_changes_nothing(checkou
     assert got["settings.json"][0] == "!!" and got["speech model"][0] == "!!"
     assert got["memory model"][0] == "--" and "skipped: needs memory (embedder)" in got["memory model"][1]
     assert got["vision (her eyes)"] == ("--", "not installed yet: this script installs them on this GPU")
-    assert "Not ready: run this script without --check" in out.getvalue()
+    setup = "./scripts/setup_linux.sh" if core.IS_LINUX else "this script"
+    assert f"Not ready: run {setup} without --check" in out.getvalue()
     assert sorted(p.name for p in checkout.iterdir()) == [".env.example", "brain", "settings.example.json"]
 
 
@@ -270,7 +351,8 @@ def test_the_inner_folder_of_a_github_zip_is_recognised():
     assert core.zip_outer(Path("D:/OpenAmika/OpenAmika")) is None                        # a clone inside a clone's name
 
 
-def test_the_cd_line_suits_the_shell():
+def test_the_cd_line_suits_the_shell(monkeypatch):
+    monkeypatch.setattr(core, "IS_WIN", True)
     root = Path("D:/Tools/OpenAmika")
     assert core.cd_command(root, "powershell") == f'cd "{root}"'
     assert core.cd_command(root, "cmd") == f'cd /d "{root}"'                             # cmd changes the drive with /d
@@ -278,6 +360,7 @@ def test_the_cd_line_suits_the_shell():
 
 
 def test_caller_shell_comes_from_the_windows_entry_point_or_git_bash(monkeypatch):
+    monkeypatch.setattr(core, "IS_WIN", True)
     for var in ("OPENAMIKA_CALLER_SHELL", "MSYSTEM"):
         monkeypatch.delenv(var, raising=False)
     assert core.caller_shell() == "powershell"
@@ -288,7 +371,8 @@ def test_caller_shell_comes_from_the_windows_entry_point_or_git_bash(monkeypatch
     assert core.caller_shell() == "bash"
 
 
-def test_a_window_outside_her_folder_gets_the_exact_cd_line(tmp_path):
+def test_a_window_outside_her_folder_gets_the_exact_cd_line(tmp_path, monkeypatch):
+    monkeypatch.setattr(core, "IS_WIN", True)
     outer = tmp_path / "OpenAmika-main"
     inner = outer / "OpenAmika-main"
     inner.mkdir(parents=True)
@@ -308,6 +392,8 @@ def test_a_window_outside_her_folder_gets_the_exact_cd_line(tmp_path):
 
 
 def test_the_summary_ends_with_the_cd_line_when_the_window_is_elsewhere(checkout, monkeypatch, tmp_path):
+    monkeypatch.setattr(core, "IS_WIN", True)
+    monkeypatch.setattr(core, "IS_LINUX", False)
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     monkeypatch.setenv("OPENAMIKA_CALLER_DIR", str(elsewhere))
@@ -320,6 +406,32 @@ def test_the_summary_ends_with_the_cd_line_when_the_window_is_elsewhere(checkout
         core.main(["--check"])
     text = out.getvalue()
     assert f'cd "{checkout}"' in text and str(elsewhere) in text
+
+
+def test_linux_setup_summary_uses_bash_and_shell_scripts(checkout, monkeypatch, no_token):
+    monkeypatch.setattr(core, "IS_WIN", False)
+    monkeypatch.setattr(core, "IS_LINUX", True)
+    monkeypatch.setattr(core.base, "find_base_python", lambda explicit: (["python3.11"], (3, 11, 9)))
+    monkeypatch.setenv("OPENAMIKA_CALLER_SHELL", "bash")
+    monkeypatch.setenv("OPENAMIKA_CALLER_DIR", str(checkout.parent))
+    monkeypatch.setattr(core, "gpu_info", lambda: None)
+    monkeypatch.setattr(core, "ensure_env", lambda *args: None)
+    monkeypatch.setattr(core, "ensure_speech_model", lambda *args: None)
+    monkeypatch.setattr(core, "ensure_hf_model", lambda *args, **kwargs: None)
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        assert core.main(["--no-token-prompt", "--vision", "off"]) == 0
+    text = out.getvalue()
+    assert f"cd -- {shlex.quote(str(checkout))}" in text
+    assert "./start_openamika.sh" in text
+    assert 'export HF_TOKEN="hf_..."' in text
+    assert "brain/.env" in text
+    assert "Start_OpenAmika.bat" not in text and "Git Bash" not in text
+
+
+def test_bash_cd_quotes_spaces_and_shell_metacharacters(monkeypatch):
+    monkeypatch.setattr(core, "IS_WIN", False)
+    path = Path("/tmp/Amika's $folder")
+    assert shlex.split(core.cd_command(path, "bash")) == ["cd", "--", str(path)]
 
 
 # ---- the Hugging Face token ---------------------------------------------------------------------------------------
@@ -1150,6 +1262,40 @@ def test_the_hub_cache_agrees_with_huggingface_hub_where_it_is_installed(tmp_pat
                            env={**base, **extra}, capture_output=True, text=True, timeout=120)
         mine = subprocess.run([sys.executable, "-B", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import setup_core; "
                                "print(setup_core.hub_cache())", str(ROOT / "scripts")],
+                              env={**base, **extra}, capture_output=True, text=True, timeout=120)
+        assert Path(p.stdout.strip()) == Path(mine.stdout.strip()), (extra, p.stderr, mine.stderr)
+
+
+def test_the_saved_token_is_looked_for_where_hf_auth_login_keeps_it(tmp_path, monkeypatch):
+    """With XDG_CACHE_HOME set (and no HF_HOME), `hf auth login` keeps the token in $XDG_CACHE_HOME/huggingface: both
+    setups read it there, and a token pasted into the core setup is saved there."""
+    for var in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HF_HUB_DISABLE_IMPLICIT_TOKEN", "HF_TOKEN_PATH", "HF_HOME",
+                "XDG_CACHE_HOME"):
+        monkeypatch.delenv(var, raising=False)
+    assert core.hf_token_file() == Path(os.path.expanduser("~")) / ".cache" / "huggingface" / "token"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
+    saved = tmp_path / "xdg" / "huggingface" / "token"
+    assert core.hf_token_file() == saved and core.base.hf_token(None) == (None, "")
+    saved.parent.mkdir(parents=True)
+    saved.write_text("hf_saved_under_xdg\n", "utf-8")
+    assert core.base.hf_token(None) == ("hf_saved_under_xdg", "`hf auth login`")
+    assert core.hf_token_file().parent == core.hub_cache().parent                # one home for the token and the models
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "home"))                        # HF_HOME comes before XDG_CACHE_HOME
+    assert core.hf_token_file() == tmp_path / "home" / "token" and core.base.hf_token(None) == (None, "")
+    monkeypatch.setenv("HF_TOKEN_PATH", str(saved))                              # and HF_TOKEN_PATH before both
+    assert core.hf_token_file() == saved and core.base.hf_token(None)[0] == "hf_saved_under_xdg"
+
+
+def test_the_token_file_agrees_with_huggingface_hub_where_it_is_installed(tmp_path):
+    pytest.importorskip("huggingface_hub")
+    base = {k: v for k, v in os.environ.items() if k not in ("HF_TOKEN_PATH", "HF_HOME", "XDG_CACHE_HOME")}
+    for extra in ({}, {"XDG_CACHE_HOME": str(tmp_path / "xdg")}, {"HF_HOME": str(tmp_path / "home")},
+                  {"XDG_CACHE_HOME": str(tmp_path / "xdg"), "HF_HOME": str(tmp_path / "home")},
+                  {"HF_HOME": str(tmp_path / "home"), "HF_TOKEN_PATH": str(tmp_path / "elsewhere" / "token")}):
+        p = subprocess.run([sys.executable, "-B", "-c", "import huggingface_hub.constants as c; print(c.HF_TOKEN_PATH)"],
+                           env={**base, **extra}, capture_output=True, text=True, timeout=120)
+        mine = subprocess.run([sys.executable, "-B", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import setup_core; "
+                               "print(setup_core.hf_token_file())", str(ROOT / "scripts")],
                               env={**base, **extra}, capture_output=True, text=True, timeout=120)
         assert Path(p.stdout.strip()) == Path(mine.stdout.strip()), (extra, p.stderr, mine.stderr)
 

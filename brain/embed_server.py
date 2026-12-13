@@ -104,7 +104,7 @@ def is_set(names: str) -> str:
 
 def setup_core():
     """scripts/setup_core.py (standard library only), which checks and fetches the pinned models for the setup and for
-    this server alike."""
+    this server alike, and finds the Hugging Face cache."""
     scripts = os.path.join(ROOT, "scripts")
     if scripts not in sys.path:
         sys.path.append(scripts)
@@ -126,14 +126,10 @@ def pinned_snapshot(model_id: str, fetch: bool = True):
 
 def cached_snapshot(repo: str) -> bool:
     """Is a snapshot of `repo` in the local Hugging Face cache? A plain filesystem check, made before the
-    Hub libraries are imported (they read HF_HUB_OFFLINE at import time)."""
-    home = os.environ.get("HF_HOME") or os.path.join(os.path.expanduser("~"), ".cache", "huggingface")
-    hub = os.environ.get("HF_HUB_CACHE") or os.path.join(home, "hub")
-    snapshots = os.path.join(hub, "models--" + repo.replace("/", "--"), "snapshots")
-    try:
-        return any(os.path.isfile(os.path.join(snapshots, d, "config.json")) for d in os.listdir(snapshots))
-    except OSError:
-        return False
+    Hub libraries are imported (they read HF_HUB_OFFLINE at import time). The cache is where the setup put the model:
+    setup_core.hub_cache finds it as huggingface_hub does (HF_HUB_CACHE, HUGGINGFACE_HUB_CACHE, HF_HOME,
+    XDG_CACHE_HOME, else ~/.cache/huggingface/hub)."""
+    return setup_core().hf_cached(repo) is not None
 
 DEFAULT_MODEL = "BAAI/bge-m3"
 DEFAULT_TAG = "bge-m3-d768"
